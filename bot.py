@@ -5,11 +5,27 @@ import tempfile
 from pathlib import Path
 
 import edge_tts
+from gtts import gTTS
 from telegram import Update
 from telegram.ext import Application, CommandHandler, ContextTypes, MessageHandler, filters
 
 TOKEN = os.getenv("TELEGRAM_BOT_TOKEN")
 VOICE = "fr-FR-HenriNeural"
+
+async def generate_voice(text, audio_path):
+    """Try Edge TTS first, then use Google TTS as a fallback if Edge returns 403."""
+    try:
+        await edge_tts.Communicate(text, VOICE).save(str(audio_path))
+    except Exception as edge_error:
+        try:
+            await asyncio.to_thread(
+                lambda: gTTS(text=text, lang="fr", slow=False, timeout=(10, 30)).save(str(audio_path))
+            )
+        except Exception as fallback_error:
+            raise RuntimeError(
+                "Les deux services de voix sont indisponibles. Réessaie plus tard. "
+                f"Edge TTS: {str(edge_error)[:180]} | Voix de secours: {str(fallback_error)[:180]}"
+            ) from fallback_error
 SESSIONS = {}
 
 HELP = (
@@ -74,7 +90,7 @@ async def create_video(update: Update, context: ContextTypes.DEFAULT_TYPE):
     try:
         audio = work / "voice.mp3"
         output = work / "anime_revolution.mp4"
-        await edge_tts.Communicate(session["script"], VOICE).save(str(audio))
+        await generate_voice(session["script"], audio)
 
         clips = []
         for index, source in enumerate(session["images"]):
