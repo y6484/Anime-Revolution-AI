@@ -13,19 +13,56 @@ TOKEN = os.getenv("TELEGRAM_BOT_TOKEN")
 VOICE = "fr-FR-HenriNeural"
 
 async def generate_voice(text, audio_path):
-    """Try Edge TTS first, then use Google TTS as a fallback if Edge returns 403."""
+    """Use Google TTS first, Edge TTS second, then an offline French voice."""
+    errors = []
+
+    try:
+        await asyncio.to_thread(
+            lambda: gTTS(text=text, lang="fr", slow=False, timeout=(15, 45)).save(str(audio_path))
+        )
+        if audio_path.exists() and audio_path.stat().st_size > 0:
+            return
+        errors.append("Google TTS n'a produit aucun fichier audio.")
+    except Exception as exc:
+        errors.append(f"Google TTS: {str(exc)[:180]}")
+
     try:
         await edge_tts.Communicate(text, VOICE).save(str(audio_path))
-    except Exception as edge_error:
+        if audio_path.exists() and audio_path.stat().st_size > 0:
+            return
+        errors.append("Edge TTS n'a produit aucun fichier audio.")
+    except Exception as exc:
+        errors.append(f"Edge TTS: {str(exc)[:180]}")
+
+    # Final offline fallback: eSpeak NG (installed in the Docker image).
+    wav_path = audio_path.with_suffix(".wav")
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            "espeak-ng", "-v", "fr", "-s", "150", "-w", str(wav_path), text,
+            stdout=asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        _, err = await proc.communicate()
+        if proc.returncode != 0 or not wav_path.exists() or wav_path.stat().st_size == 0:
+            raise RuntimeError(err.decode(errors="ignore")[-300:])
+        proc = await asyncio.create_subprocess_exec(
+            "ffmpeg", "-y", "-i", str(wav_path), "-codec:a", "libmp3lame",
+            "-q:a", "4", str(audio_path),
+            stdout=asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        _, err = await proc.communicate()
+        if proc.returncode != 0 or not audio_path.exists() or audio_path.stat().st_size == 0:
+            raise RuntimeError(err.decode(errors="ignore")[-300:])
+        return
+    except Exception as exc:
+        errors.append(f"Voix hors ligne: {str(exc)[:180]}")
+        raise RuntimeError("Impossible de créer la narration. " + " | ".join(errors)) from exc
+    finally:
         try:
-            await asyncio.to_thread(
-                lambda: gTTS(text=text, lang="fr", slow=False, timeout=(10, 30)).save(str(audio_path))
-            )
-        except Exception as fallback_error:
-            raise RuntimeError(
-                "Les deux services de voix sont indisponibles. Réessaie plus tard. "
-                f"Edge TTS: {str(edge_error)[:180]} | Voix de secours: {str(fallback_error)[:180]}"
-            ) from fallback_error
+            wav_path.unlink(missing_ok=True)
+        except OSError:
+            pass
 SESSIONS = {}
 
 HELP = (
