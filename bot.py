@@ -265,30 +265,66 @@ async def quality_menu(update, context):
     await reply(update, f"⚙️ Qualité choisie : {s['quality']}p. Sur un serveur 2 Go, 720p est recommandé.")
 
 async def ai_script(update, context, automatic=False):
+    """Analyse les images par petits lots pour limiter la mémoire vive."""
     s = session(update.effective_user.id)
-    images = s["photos"]
+    images = [p for p in s["photos"] if Path(p).exists()]
     if not images:
         await reply(update, "Envoie d'abord des photos.")
         return
     if not GEMINI_KEY:
         await reply(update, "La fonction IA nécessite GEMINI_API_KEY dans les variables secrètes de l'hébergeur.")
         return
-    status = await update.effective_message.reply_text("🤖 Analyse IA en cours…")
-    parts = [{"text": "Observe ces images et rédige une narration originale en français de 120 à 180 mots. Ne suppose pas les événements invisibles. Si tu n'identifies pas un personnage, reste prudent. N'imite aucun dialogue protégé."}]
-    for index, path in enumerate(images[:MAX_PHOTOS], 1):
-        raw = await asyncio.to_thread(path.read_bytes)
-        parts.append({"text": f"Image {index}, dans l'ordre d'envoi :" })
-        parts.append({"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(raw).decode()}})
-    payload = json.dumps({"contents":[{"parts":parts}]}).encode()
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent?key={GEMINI_KEY}"
-    req = urllib.request.Request(url, data=payload, headers={"Content-Type":"application/json"})
-    def ask():
-        with urllib.request.urlopen(req, timeout=75) as r:
-            return json.loads(r.read())
+
+    status = await update.effective_message.reply_text("🤖 Préparation des images pour une analyse économe en mémoire…")
     try:
-        result = await asyncio.to_thread(ask)
-        s["script"] = result["candidates"][0]["content"]["parts"][0]["text"].strip()[:MAX_SCRIPT]
-        await status.edit_text("✅ Résumé et narration prêts ! Relis le texte.\n\n" + s["script"][:3500] + "\n\nTu peux modifier le texte avec ✍️ NARRATION.", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🎬 CRÉER LA VIDÉO", callback_data="make_video")], [InlineKeyboardButton("✍️ MODIFIER LA NARRATION", callback_data="edit_story")]]))
+        from PIL import Image, ImageOps
+        import io
+
+        def encode_optimized(path):
+            # Décode une seule image à la fois, corrige son orientation et réduit
+            # sa taille avant l'envoi. Le fichier original reste intact.
+            with Image.open(path) as source:
+                image = ImageOps.exif_transpose(source).convert("RGB")
+                image.thumbnail((1280, 1280), Image.Resampling.LANCZOS)
+                buffer = io.BytesIO()
+                image.save(buffer, format="JPEG", quality=76, optimize=True)
+                return base64.b64encode(buffer.getvalue()).decode("ascii")
+
+        def ask(parts):
+            payload = json.dumps({"contents":[{"parts":parts}]}).encode()
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent?key={GEMINI_KEY}"
+            req = urllib.request.Request(url, data=payload, headers={"Content-Type":"application/json"})
+            with urllib.request.urlopen(req, timeout=90) as response:
+                result = json.loads(response.read())
+            return result["candidates"][0]["content"]["parts"][0]["text"].strip()
+
+        summaries = []
+        batch_size = max(1, min(4, int(os.getenv("GEMINI_IMAGE_BATCH_SIZE", "4"))))
+        for start in range(0, min(len(images), MAX_PHOTOS), batch_size):
+            batch = images[start:start + batch_size]
+            parts = [{"text": "Décris brièvement et précisément ces pages de manga dans leur ordre. Résume les actions visibles, les personnages seulement si identifiables, et les transitions. Ne cite pas de dialogue protégé."}]
+            for offset, path in enumerate(batch, 1):
+                encoded = await asyncio.to_thread(encode_optimized, path)
+                parts.append({"text": f"Page {start + offset} :" })
+                parts.append({"inline_data": {"mime_type": "image/jpeg", "data": encoded}})
+                del encoded
+            summaries.append(await asyncio.to_thread(ask, parts))
+            del parts
+            await status.edit_text(f"🤖 Analyse des images : {min(start + len(batch), len(images))}/{len(images)}…")
+
+        final_parts = [{
+            "text": "À partir de ces descriptions de pages, écris une narration originale en français de 120 à 180 mots, dans l'ordre de lecture. Reste fidèle aux événements décrits, n'invente pas ce qui n'est pas visible et n'imite aucun dialogue protégé.\n\n" +
+                    "\n\n".join(f"Lot {i+1}: {summary}" for i, summary in enumerate(summaries))
+        }]
+        s["script"] = (await asyncio.to_thread(ask, final_parts))[:MAX_SCRIPT]
+        await status.edit_text(
+            "✅ Résumé et narration prêts ! Relis le texte.\n\n" + s["script"][:3500] +
+            "\n\nTu peux modifier le texte avec ✍️ NARRATION.",
+            reply_markup=InlineKeyboardMarkup([
+                [InlineKeyboardButton("🎬 CRÉER LA VIDÉO", callback_data="make_video")],
+                [InlineKeyboardButton("✍️ MODIFIER LA NARRATION", callback_data="edit_story")]
+            ])
+        )
     except Exception as e:
         await status.edit_text(f"Erreur IA : {str(e)[:350]}")
 
@@ -368,7 +404,7 @@ async def create_video(update, context):
         await reply(update, "Il manque la narration. Utilise /texte ou 🤖 ANALYSE IA.")
         return
     ACTIVE_JOBS.add(uid)
-    status = await update.effective_message.reply_text("⏳ Création en cours… une seule tâche à la fois pour protéger les 2 Go de RAM.")
+    status = await update.effective_message.reply_text("⏳ Création en cours… traitement séquentiel en 720p pour limiter la mémoire.")
     work = Path(tempfile.mkdtemp(prefix="animev3_"))
     try:
         voice = work / "voice.mp3"
@@ -384,11 +420,11 @@ async def create_video(update, context):
             clip = work / f"part_{i:03d}.mp4"
             if src.suffix.lower() in {".mp4",".mov",".mkv",".webm"}:
                 vf = f"scale={target_w}:{target_h}:force_original_aspect_ratio=decrease,pad={target_w}:{target_h}:(ow-iw)/2:(oh-ih)/2,setsar=1"
-                cmd = ["ffmpeg","-y","-i",str(src),"-t",str(per),"-vf",vf,"-an","-r","24","-c:v","libx264","-preset","ultrafast","-crf","30","-pix_fmt","yuv420p",str(clip)]
+                cmd = ["ffmpeg","-y","-threads","1","-filter_threads","1","-i",str(src),"-t",str(per),"-vf",vf,"-an","-r","24","-c:v","libx264","-preset","ultrafast","-crf","30","-pix_fmt","yuv420p",str(clip)]
             else:
                 frames = max(24,int(per*24))
                 vf = f"scale={target_w}:{target_h}:force_original_aspect_ratio=increase,crop={target_w}:{target_h},zoompan=z='min(zoom+0.0005,1.06)':d={frames}:s={target_w}x{target_h}:fps=24,format=yuv420p"
-                cmd = ["ffmpeg","-y","-loop","1","-i",str(src),"-t",str(per),"-vf",vf,"-an","-c:v","libx264","-preset","ultrafast","-crf","30","-pix_fmt","yuv420p",str(clip)]
+                cmd = ["ffmpeg","-y","-threads","1","-filter_threads","1","-loop","1","-i",str(src),"-t",str(per),"-vf",vf,"-an","-c:v","libx264","-preset","ultrafast","-crf","30","-pix_fmt","yuv420p",str(clip)]
             proc = await asyncio.create_subprocess_exec(*cmd,stdout=asyncio.subprocess.DEVNULL,stderr=asyncio.subprocess.PIPE)
             _, err = await proc.communicate()
             if proc.returncode:
@@ -406,7 +442,7 @@ async def create_video(update, context):
         subtitle_file = work / "captions.srt"
         make_srt(s["script"], duration(voice), subtitle_file)
         subtitle_filter = "subtitles=" + str(subtitle_file).replace("\\", "/").replace(":", "\\:")
-        args = ["ffmpeg","-y","-i",str(joined),"-i",str(voice)]
+        args = ["ffmpeg","-y","-threads","1","-filter_threads","1","-i",str(joined),"-i",str(voice)]
         if s["music"] and Path(s["music"]).exists():
             args += ["-i",str(s["music"])]
             args += ["-filter_complex","[1:a]volume=1.0[v];[2:a]volume=0.12[m];[v][m]amix=inputs=2:duration=first[a]","-map","0:v","-map","[a]"]
@@ -476,7 +512,7 @@ async def select_edit_action(update, context):
     status = await update.effective_message.reply_text("⏳ Modification vidéo en cours…")
     out = s["folder"] / ("video_" + tag + ".mp4")
     try:
-        args = ["ffmpeg", "-y", "-i", str(s["videos"][-1])]
+        args = ["ffmpeg", "-y", "-threads", "1", "-filter_threads", "1", "-i", str(s["videos"][-1])]
         if vf: args += ["-vf", vf]
         if choice == "🔇 Sans son": args += ["-an"]
         else: args += ["-af", af or "anull", "-c:a", "aac", "-b:a", "96k"]
@@ -505,7 +541,7 @@ async def trim_video(update, context, value):
     status = await update.effective_message.reply_text("✂️ Découpage en cours…")
     out = s["folder"] / "video_decoupee.mp4"
     try:
-        p = await asyncio.create_subprocess_exec("ffmpeg", "-y", "-ss", str(start_s), "-to", str(end_s), "-i", str(s["videos"][-1]), "-c:v", "libx264", "-preset", "ultrafast", "-crf", "29", "-c:a", "aac", "-b:a", "96k", str(out), stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE)
+        p = await asyncio.create_subprocess_exec("ffmpeg", "-y", "-threads", "1", "-filter_threads", "1", "-ss", str(start_s), "-to", str(end_s), "-i", str(s["videos"][-1]), "-c:v", "libx264", "-preset", "ultrafast", "-crf", "29", "-c:a", "aac", "-b:a", "96k", str(out), stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE)
         _, err = await p.communicate()
         if p.returncode: raise RuntimeError(err.decode(errors="ignore")[-450:])
         await status.edit_text("✅ Découpage terminé !")
