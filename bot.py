@@ -82,6 +82,10 @@ async def set_script(update, context):
 
 async def receive_text(update, context):
     text = (update.message.text or "").strip()
+    if context.user_data.get("awaiting_trim"):
+        context.user_data["awaiting_trim"] = False
+        await trim_video(update, context, text)
+        return
     if context.user_data.get("awaiting_script"):
         if len(text) > MAX_SCRIPT:
             await reply(update, "Narration trop longue.")
@@ -95,6 +99,11 @@ async def receive_text(update, context):
         "🎙️ VOIX": voice_menu, "🎵 MUSIQUE": music_menu,
         "📸 MES MÉDIAS": media_count, "🎬 CRÉER VIDÉO": create_video,
         "✂️ ÉDITER VIDÉO": edit_menu, "⚙️ QUALITÉ": quality_menu,
+        "✨ Luminosité +": select_edit_action, "🎨 Contraste +": select_edit_action,
+        "🌈 Saturation +": select_edit_action, "🐢 Ralentir": select_edit_action,
+        "⚡ Accélérer": select_edit_action, "🔇 Sans son": select_edit_action,
+        "🔄 Rotation": select_edit_action, "📱 Format vertical": select_edit_action,
+        "✂️ Couper début/fin": select_edit_action, "↩️ Retour": edit_menu,
         "📁 MES PROJETS": projects, "♻️ RÉINITIALISER": reset,
         "🔄 VERSION": version, "❓ AIDE": help_cmd
     }
@@ -136,6 +145,7 @@ async def receive_video(update, context):
         ext = ".mp4"
     s = session(update.effective_user.id)
     await download_media(update, context, v.file_id, f"video_{len(s['videos'])+1:02d}{ext}", "video")
+    await edit_menu(update, context)
 
 async def receive_audio(update, context):
     a = update.message.audio or update.message.voice or update.message.document
@@ -296,35 +306,87 @@ async def create_video(update, context):
         shutil.rmtree(work, ignore_errors=True)
         ACTIVE_JOBS.discard(uid)
 
+EDIT_KEYBOARD = ReplyKeyboardMarkup(
+    [["✨ Luminosité +", "🎨 Contraste +"], ["🌈 Saturation +", "🐢 Ralentir"],
+     ["⚡ Accélérer", "🔇 Sans son"], ["🔄 Rotation", "📱 Format vertical"],
+     ["✂️ Couper début/fin", "↩️ Retour"]], resize_keyboard=True, is_persistent=True)
+
 async def edit_menu(update, context):
-    await reply(update, "✂️ Édition V3 : envoie une vidéo puis utilise /edit luminosite contraste saturation (exemple : /edit 0.05 1.1 1.0). La vidéo modifiée sera exportée en MP4.")
+    if not session(update.effective_user.id)["videos"]:
+        await reply(update, "Envoie d’abord une vidéo pour ouvrir le studio de montage.")
+        return
+    await update.effective_message.reply_text("✂️ STUDIO DE MONTAGE — choisis une modification. La vidéo originale reste intacte.", reply_markup=EDIT_KEYBOARD)
 
-async def edit_video(update, context):
+async def select_edit_action(update, context):
+    choice = (update.message.text or "").strip()
     s = session(update.effective_user.id)
-    videos = s["videos"]
-    if not videos:
-        await reply(update, "Envoie d'abord une vidéo MP4/MOV.")
+    if not s["videos"]:
+        await reply(update, "Envoie d’abord une vidéo.")
         return
+    if choice == "✂️ Couper début/fin":
+        context.user_data["awaiting_trim"] = True
+        await reply(update, "Envoie le début et la fin en secondes. Exemple : 5 32")
+        return
+    specs = {
+        "✨ Luminosité +": ("eq=brightness=0.08", "luminosite", None),
+        "🎨 Contraste +": ("eq=contrast=1.20", "contraste", None),
+        "🌈 Saturation +": ("eq=saturation=1.35", "saturation", None),
+        "🐢 Ralentir": ("setpts=1.5*PTS", "ralenti", "atempo=0.6667"),
+        "⚡ Accélérer": ("setpts=0.75*PTS", "accelere", "atempo=1.3333"),
+        "🔄 Rotation": ("transpose=1", "rotation", None),
+        "📱 Format vertical": ("crop=ih*9/16:ih,scale=720:1280", "vertical", None),
+        "🔇 Sans son": (None, "sans_son", None),
+    }
+    if choice not in specs:
+        await edit_menu(update, context)
+        return
+    vf, tag, af = specs[choice]
+    uid = update.effective_user.id
+    if uid in ACTIVE_JOBS:
+        await reply(update, "Un traitement est déjà en cours.")
+        return
+    ACTIVE_JOBS.add(uid)
+    status = await update.effective_message.reply_text("⏳ Modification vidéo en cours…")
+    out = s["folder"] / ("video_" + tag + ".mp4")
     try:
-        b, c, sat = [float(x) for x in context.args[:3]]
-        if not (-0.5 <= b <= 0.5 and 0.5 <= c <= 2 and 0 <= sat <= 2):
-            raise ValueError()
-    except Exception:
-        await reply(update, "Utilisation : /edit luminosite contraste saturation\nExemple : /edit 0.05 1.1 1.0")
-        return
-    src = videos[-1]
-    out = s["folder"] / "video_modifiee.mp4"
-    status = await update.effective_message.reply_text("✂️ Modification en cours…")
-    p = await asyncio.create_subprocess_exec("ffmpeg","-y","-i",str(src),"-vf",f"eq=brightness={b}:contrast={c}:saturation={sat}","-c:v","libx264","-preset","ultrafast","-crf","29","-c:a","copy",str(out),stdout=asyncio.subprocess.DEVNULL,stderr=asyncio.subprocess.PIPE)
-    _, err = await p.communicate()
-    if p.returncode:
-        await status.edit_text("Erreur montage : "+err.decode(errors="ignore")[-500:])
-        return
-    await status.edit_text("✅ Vidéo modifiée.")
-    if out.stat().st_size < 49*1024*1024:
-        with out.open("rb") as f:
-            await update.effective_message.reply_video(f)
+        args = ["ffmpeg", "-y", "-i", str(s["videos"][-1])]
+        if vf: args += ["-vf", vf]
+        if choice == "🔇 Sans son": args += ["-an"]
+        else: args += ["-af", af or "anull", "-c:a", "aac", "-b:a", "96k"]
+        args += ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "29", "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(out)]
+        p = await asyncio.create_subprocess_exec(*args, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE)
+        _, err = await p.communicate()
+        if p.returncode: raise RuntimeError(err.decode(errors="ignore")[-450:])
+        await status.edit_text("✅ Vidéo modifiée !")
+        if out.stat().st_size < 49 * 1024 * 1024:
+            with out.open("rb") as vf: await update.effective_message.reply_video(vf, supports_streaming=True, caption="Anime Révolution AI — " + tag)
+        else: await status.edit_text("Vidéo modifiée et enregistrée sur le serveur, mais trop volumineuse pour Telegram.")
+    except Exception as e: await status.edit_text("❌ Erreur montage : " + str(e)[:450])
+    finally: ACTIVE_JOBS.discard(uid)
 
+async def trim_video(update, context, value):
+    s = session(update.effective_user.id)
+    try:
+        start_s, end_s = [float(x.replace(",", ".")) for x in value.split()[:2]]
+        if start_s < 0 or end_s <= start_s: raise ValueError()
+    except Exception:
+        await reply(update, "Valeurs invalides. Exemple : 5 32")
+        return
+    uid = update.effective_user.id
+    if uid in ACTIVE_JOBS: await reply(update, "Un traitement est déjà en cours."); return
+    ACTIVE_JOBS.add(uid)
+    status = await update.effective_message.reply_text("✂️ Découpage en cours…")
+    out = s["folder"] / "video_decoupee.mp4"
+    try:
+        p = await asyncio.create_subprocess_exec("ffmpeg", "-y", "-ss", str(start_s), "-to", str(end_s), "-i", str(s["videos"][-1]), "-c:v", "libx264", "-preset", "ultrafast", "-crf", "29", "-c:a", "aac", "-b:a", "96k", str(out), stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE)
+        _, err = await p.communicate()
+        if p.returncode: raise RuntimeError(err.decode(errors="ignore")[-450:])
+        await status.edit_text("✅ Découpage terminé !")
+        if out.stat().st_size < 49 * 1024 * 1024:
+            with out.open("rb") as vf: await update.effective_message.reply_video(vf, supports_streaming=True, caption="Vidéo découpée — Anime Révolution AI")
+        else: await status.edit_text("Vidéo découpée et enregistrée sur le serveur.")
+    except Exception as e: await status.edit_text("❌ Erreur découpage : " + str(e)[:450])
+    finally: ACTIVE_JOBS.discard(uid)
 async def projects(update, context):
     with sqlite3.connect(DB) as con:
         rows = con.execute("SELECT id,title,status FROM projects WHERE user_id=? ORDER BY id DESC LIMIT 10",(update.effective_user.id,)).fetchall()
