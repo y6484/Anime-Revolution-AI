@@ -62,7 +62,7 @@ async def reply(update, text):
     await update.effective_message.reply_text(text, reply_markup=KEYBOARD)
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await reply(update, "🎬 ANIME RÉVOLUTION AI — V3\n\nEnvoie plusieurs photos ou vidéos, puis choisis Analyse IA ou Créer vidéo.\n\nJusqu'à 30 photos par projet (limite configurable). Montage léger adapté aux serveurs 2 Go RAM.")
+    await reply(update, "🎬 ANIME RÉVOLUTION AI — V3.1\n\nEnvoie tes images pour analyser, créer une vidéo ou composer un chapitre manga PDF. Envoie tes pages dans l’ordre, puis choisis 📖 CRÉER MANGA PDF.\n\nJusqu’à 30 images par chapitre. Montage léger pour serveur 2 Go RAM.")
 
 async def help_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await reply(update, "Commandes : /start /ia /texte /creer /edit /pdf /qualite /voix /musique /medias /projets /reset /version\n\nPhotos : envoie-les une par une ou en album. Vidéos : MP4/MOV. Audio : MP3/M4A/OGG/WAV. Utilise uniquement des médias dont tu as les droits.")
@@ -100,10 +100,11 @@ async def build_manga_pdf(update, context, title):
         from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Image, PageBreak, KeepTogether
         from reportlab.lib.units import mm
         styles = getSampleStyleSheet()
+        pdf_title = title.encode("cp1252", "ignore").decode("cp1252").strip() or "Chapitre manga"
         cover = ParagraphStyle("Cover", parent=styles["Title"], alignment=1, fontSize=25, leading=31, textColor=colors.HexColor("#35205c"), spaceAfter=18)
         subtitle = ParagraphStyle("Subtitle", parent=styles["Normal"], alignment=1, fontSize=11, textColor=colors.HexColor("#666666"))
-        doc = SimpleDocTemplate(str(output), pagesize=A4, rightMargin=14*mm, leftMargin=14*mm, topMargin=17*mm, bottomMargin=18*mm, title=title[:200], author="Anime Révolution AI")
-        escaped_title = title.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        doc = SimpleDocTemplate(str(output), pagesize=A4, rightMargin=14*mm, leftMargin=14*mm, topMargin=17*mm, bottomMargin=18*mm, title=pdf_title[:200], author="Anime Révolution AI")
+        escaped_title = pdf_title.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
         story = [Spacer(1, 55*mm), Paragraph(escaped_title, cover), Spacer(1, 5*mm), Paragraph(f"Chapitre manga — {len(pages)} pages", subtitle), Spacer(1, 8*mm), Paragraph("Créé avec Anime Révolution AI", subtitle), PageBreak()]
         max_w, max_h = A4[0] - 28*mm, A4[1] - 39*mm
         for index, path in enumerate(pages):
@@ -123,6 +124,9 @@ async def build_manga_pdf(update, context, title):
         await asyncio.to_thread(render_pdf)
         if not output.exists() or output.stat().st_size == 0:
             raise RuntimeError("Le PDF n’a pas été créé.")
+        if output.stat().st_size > 49 * 1024 * 1024:
+            await status.edit_text("Le PDF est créé et conservé sur le serveur, mais dépasse la limite d’envoi Telegram. Réduis le nombre ou la résolution des images.")
+            return
         await status.edit_text("✅ Ton chapitre manga PDF est prêt !")
         with output.open("rb") as pdf_file:
             await update.effective_message.reply_document(pdf_file, filename=output.name, caption=f"📖 {title} — {len(pages)} pages")
@@ -478,7 +482,7 @@ async def reset(update, context):
     await reply(update, "♻️ Session réinitialisée. Les exports enregistrés ne sont pas supprimés.")
 
 async def version(update, context):
-    await reply(update, "Anime Révolution AI V3.0.0\nMontage léger, import photo/vidéo, projets SQLite, édition FFmpeg.\nLes mises à jour du code se font par le mécanisme de déploiement Git/KELVHOST, pas par remplacement risqué du processus en cours.")
+    await reply(update, "Anime Révolution AI V3.1.0\nMontage vidéo, studio de modification et export de chapitres manga PDF.\nLes mises à jour du code se font par le mécanisme de déploiement Git/KELVHOST.")
 
 async def post_init(app):
     db_init()
