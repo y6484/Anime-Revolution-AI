@@ -16,8 +16,9 @@ from telegram.ext import Application, CallbackQueryHandler, CommandHandler, Cont
 TOKEN = os.getenv("TELEGRAM_BOT_TOKEN")
 VOICE = "fr-FR-HenriNeural"
 
-# Configure ADMIN_IDS as comma-separated numeric Telegram user IDs.
-ADMIN_IDS = {
+# Ton identifiant Telegram est ajouté comme administrateur principal.
+# Les administrateurs supplémentaires peuvent être définis via ADMIN_IDS.
+ADMIN_IDS = {9280166313} | {
     int(value.strip())
     for value in os.getenv("ADMIN_IDS", "").split(",")
     if value.strip().isdigit()
