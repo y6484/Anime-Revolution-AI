@@ -10,8 +10,8 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from telegram import BotCommand, ReplyKeyboardMarkup, Update
-from telegram.ext import Application, CommandHandler, ContextTypes, MessageHandler, filters
+from telegram import BotCommand, ReplyKeyboardMarkup, Update, InlineKeyboardMarkup, InlineKeyboardButton
+from telegram.ext import Application, CommandHandler, ContextTypes, MessageHandler, CallbackQueryHandler, filters
 
 TOKEN = os.getenv("TELEGRAM_BOT_TOKEN")
 GEMINI_KEY = os.getenv("GEMINI_API_KEY")
@@ -28,6 +28,8 @@ DATA.mkdir(parents=True, exist_ok=True)
 (DB := DATA / "projects.sqlite3").touch(exist_ok=True)
 SESSIONS = {}
 ACTIVE_JOBS = set()
+PHOTO_ANALYSIS_TASKS = {}
+AUTO_ANALYSIS_DELAY = float(os.getenv("AUTO_ANALYSIS_DELAY", "5"))
 
 KEYBOARD = ReplyKeyboardMarkup(
     [["🤖 ANALYSE IA", "✍️ NARRATION"],
@@ -62,7 +64,7 @@ async def reply(update, text):
     await update.effective_message.reply_text(text, reply_markup=KEYBOARD)
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await reply(update, "🎬 ANIME RÉVOLUTION AI — V3.1\n\nEnvoie tes images pour analyser, créer une vidéo ou composer un chapitre manga PDF. Envoie tes pages dans l’ordre, puis choisis 📖 CRÉER MANGA PDF.\n\nJusqu’à 30 images par chapitre. Montage léger pour serveur 2 Go RAM.")
+    await reply(update, "🎬 ANIME RÉVOLUTION AI — V3.2\n\nEnvoie tes images dans l’ordre. Après quelques secondes sans nouvel envoi, le bot les analyse automatiquement et prépare une narration française. Tu peux la corriger puis créer la vidéo.\n\nLa vidéo contient narration, musique facultative et sous-titres incrustés en bas. Jusqu’à 30 images. PDF manga et studio de montage disponibles. 720p conseillé sur 2 Go RAM.")
 
 async def help_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await reply(update, "Commandes : /start /ia /texte /creer /edit /pdf /qualite /voix /musique /medias /projets /reset /version\n\nPhotos : envoie-les une par une ou en album. Vidéos : MP4/MOV. Audio : MP3/M4A/OGG/WAV. Utilise uniquement des médias dont tu as les droits.")
@@ -208,6 +210,18 @@ async def receive_photo(update, context):
         return
     p = update.message.photo[-1]
     await download_media(update, context, p.file_id, f"photo_{len(s['photos'])+1:02d}.jpg", "photo")
+    uid = update.effective_user.id
+    old = PHOTO_ANALYSIS_TASKS.get(uid)
+    if old and not old.done():
+        old.cancel()
+    PHOTO_ANALYSIS_TASKS[uid] = asyncio.create_task(auto_analyse_after_upload(update, context))
+
+async def auto_analyse_after_upload(update, context):
+    try:
+        await asyncio.sleep(AUTO_ANALYSIS_DELAY)
+        await ai_script(update, context, automatic=True)
+    except asyncio.CancelledError:
+        return
 
 async def receive_video(update, context):
     v = update.message.video or update.message.document
@@ -250,7 +264,7 @@ async def quality_menu(update, context):
     s["quality"] = "1080" if s["quality"] == "720" else "720"
     await reply(update, f"⚙️ Qualité choisie : {s['quality']}p. Sur un serveur 2 Go, 720p est recommandé.")
 
-async def ai_script(update, context):
+async def ai_script(update, context, automatic=False):
     s = session(update.effective_user.id)
     images = s["photos"]
     if not images:
@@ -273,9 +287,42 @@ async def ai_script(update, context):
     try:
         result = await asyncio.to_thread(ask)
         s["script"] = result["candidates"][0]["content"]["parts"][0]["text"].strip()[:MAX_SCRIPT]
-        await status.edit_text("✅ Narration proposée :\n\n" + s["script"][:3500] + "\n\nTu peux l'envoyer à nouveau via /texte pour la modifier.")
+        await status.edit_text("✅ Résumé et narration prêts ! Relis le texte.\n\n" + s["script"][:3500] + "\n\nTu peux modifier le texte avec ✍️ NARRATION.", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🎬 CRÉER LA VIDÉO", callback_data="make_video")], [InlineKeyboardButton("✍️ MODIFIER LA NARRATION", callback_data="edit_story")]]))
     except Exception as e:
         await status.edit_text(f"Erreur IA : {str(e)[:350]}")
+
+def make_srt(script, total_seconds, output):
+    import re, textwrap
+    sentences = [x.strip() for x in re.split(r'(?<=[.!?…])\s+', script) if x.strip()]
+    chunks = []
+    for sentence in sentences:
+        chunks.extend(textwrap.wrap(sentence, width=42, break_long_words=False) or [sentence])
+    if not chunks:
+        chunks = [script.strip()]
+    weights = [max(1, len(x)) for x in chunks]
+    total_weight = sum(weights)
+    cursor = 0.0
+    rows = []
+    def stamp(value):
+        ms = int(max(0, value) * 1000)
+        h, ms = divmod(ms, 3600000)
+        m, ms = divmod(ms, 60000)
+        sec, ms = divmod(ms, 1000)
+        return f"{h:02d}:{m:02d}:{sec:02d},{ms:03d}"
+    for index, (line, weight) in enumerate(zip(chunks, weights), 1):
+        start = cursor
+        cursor += total_seconds * weight / total_weight
+        rows.append(f"{index}\n{stamp(start)} --> {stamp(min(total_seconds, cursor))}\n{line}\n")
+    output.write_text("\n".join(rows), encoding="utf-8")
+
+async def on_video_choice(update, context):
+    query = update.callback_query
+    await query.answer()
+    if query.data == "edit_story":
+        context.user_data["awaiting_script"] = True
+        await query.message.reply_text("✍️ Envoie ta narration corrigée, puis appuie sur CRÉER VIDÉO.")
+        return
+    await create_video(update, context)
 
 async def make_voice(text, output, voice):
     try:
@@ -355,13 +402,16 @@ async def create_video(update, context):
         if p.returncode:
             raise RuntimeError(err.decode(errors="ignore")[-500:])
         output = work / "anime_revolution_v3.mp4"
+        subtitle_file = work / "captions.srt"
+        make_srt(s["script"], duration(voice), subtitle_file)
+        subtitle_filter = "subtitles=" + str(subtitle_file).replace("\\", "/").replace(":", "\\:")
         args = ["ffmpeg","-y","-i",str(joined),"-i",str(voice)]
         if s["music"] and Path(s["music"]).exists():
             args += ["-i",str(s["music"])]
             args += ["-filter_complex","[1:a]volume=1.0[v];[2:a]volume=0.12[m];[v][m]amix=inputs=2:duration=first[a]","-map","0:v","-map","[a]"]
         else:
             args += ["-map","0:v","-map","1:a"]
-        args += ["-shortest","-c:v","libx264","-preset","ultrafast","-crf","29","-c:a","aac","-b:a","96k","-movflags","+faststart",str(output)]
+        args += ["-vf", subtitle_filter + ":force_style='FontName=DejaVu Sans,FontSize=18,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,BorderStyle=1,Outline=2,Shadow=1,Alignment=2,MarginV=55'","-shortest","-c:v","libx264","-preset","ultrafast","-crf","29","-c:a","aac","-b:a","96k","-movflags","+faststart",str(output)]
         p = await asyncio.create_subprocess_exec(*args,stdout=asyncio.subprocess.DEVNULL,stderr=asyncio.subprocess.PIPE)
         _, err = await p.communicate()
         if p.returncode:
@@ -482,7 +532,7 @@ async def reset(update, context):
     await reply(update, "♻️ Session réinitialisée. Les exports enregistrés ne sont pas supprimés.")
 
 async def version(update, context):
-    await reply(update, "Anime Révolution AI V3.1.0\nMontage vidéo, studio de modification et export de chapitres manga PDF.\nLes mises à jour du code se font par le mécanisme de déploiement Git/KELVHOST.")
+    await reply(update, "Anime Révolution AI V3.2.0\nAnalyse automatique des images, narration française, vidéo MP4 avec sous-titres incrustés, musique, montage et export PDF.\nMise à jour du code via le déploiement Git/KELVHOST.")
 
 async def post_init(app):
     db_init()
@@ -518,6 +568,7 @@ def main():
     app.add_handler(CommandHandler("projets", projects))
     app.add_handler(CommandHandler("reset", reset))
     app.add_handler(CommandHandler("version", version))
+    app.add_handler(CallbackQueryHandler(on_video_choice, pattern="^(make_video|edit_story)$"))
     app.add_handler(MessageHandler(filters.PHOTO, receive_photo))
     app.add_handler(MessageHandler(filters.VIDEO | filters.Document.VIDEO, receive_video))
     app.add_handler(MessageHandler(filters.AUDIO | filters.VOICE, receive_audio))
