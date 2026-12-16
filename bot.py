@@ -275,8 +275,9 @@ async def ai_script(update, context, automatic=False):
         return
     status = await update.effective_message.reply_text("🤖 Analyse IA en cours…")
     parts = [{"text": "Observe ces images et rédige une narration originale en français de 120 à 180 mots. Ne suppose pas les événements invisibles. Si tu n'identifies pas un personnage, reste prudent. N'imite aucun dialogue protégé."}]
-    for path in images[:12]:
+    for index, path in enumerate(images[:MAX_PHOTOS], 1):
         raw = await asyncio.to_thread(path.read_bytes)
+        parts.append({"text": f"Image {index}, dans l'ordre d'envoi :" })
         parts.append({"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(raw).decode()}})
     payload = json.dumps({"contents":[{"parts":parts}]}).encode()
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent?key={GEMINI_KEY}"
