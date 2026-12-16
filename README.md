@@ -1,39 +1,64 @@
-# Anime Révolution AI — Version 2
+# Anime Révolution AI — V3.0.0
 
-Bot Telegram de création de vidéos verticales à partir d'images et d'une narration française.
+Bot Telegram de création et de modification vidéo, conçu pour un petit hébergement (2 Go RAM).
 
-## Fonctions
-1. Réception de 1 à 8 images.
-2. Narration française saisie avec `/texte`, ou proposition de narration par IA avec `/ia`.
-3. Sous-titres français incrustés automatiquement.
-4. Musique de fond facultative : envoyer un fichier audio MP3, M4A, WAV ou OGG (15 Mo maximum). Le volume est mélangé doucement avec la narration.
-5. Montage vertical 1080 × 1920 avec mouvement de caméra.
-6. Menu interactif avec boutons pour l'IA, la narration, la musique, la création et la réinitialisation.
+## Fonctions présentes dans cette version
+- Menu Telegram permanent.
+- Importation de photos (jusqu'à 30 par projet, configurable) et de vidéos MP4/MOV/MKV/WebM.
+- Analyse de photos avec Gemini (clé facultative).
+- Narration française et choix de voix masculine/féminine (selon disponibilité des moteurs vocaux).
+- Musique de fond.
+- Montage photo/vidéo en MP4, export 720p par défaut et 1080p sélectionnable.
+- Modification d'une vidéo : luminosité, contraste et saturation via /edit.
+- Historique des exports avec SQLite.
+- Une seule tâche de montage simultanée par utilisateur.
+- Stockage des projets dans DATA_DIR.
 
-## Configuration
-Variables d'environnement :
-- `TELEGRAM_BOT_TOKEN` : obligatoire, token du bot Telegram.
-- `GEMINI_API_KEY` : facultative, nécessaire pour la commande IA `/ia`. Créer une clé dans Google AI Studio et l'ajouter comme variable secrète chez l'hébergeur.
-- `GEMINI_MODEL` : facultative, modèle Gemini à utiliser. Valeur par défaut : `gemini-2.5-flash`.
-- `TTS_VOICE` : facultative, voix Edge TTS. Valeur par défaut : `fr-FR-HenriNeural`.
+## Limites prudentes pour KELVHOST 2 Go
+Le montage utilise FFmpeg en preset ultrafast et une seule tâche simultanée. 720p est recommandé. La limite de 30 photos est configurable et ne garantit pas qu'un projet très lourd réussira : la taille des vidéos source et la durée influencent fortement la RAM, le CPU et le disque. Les vidéos longues ou volumineuses doivent être réduites avant importation.
 
-Ne publie jamais les tokens ou clés API dans le dépôt ou dans une conversation. Configure-les comme variables secrètes sur l'hébergeur.
+## Variables d'environnement
+- TELEGRAM_BOT_TOKEN : obligatoire.
+- GEMINI_API_KEY : facultative, pour /ia.
+- GEMINI_MODEL : facultative, défaut gemini-2.5-flash.
+- DATA_DIR : dossier persistant, défaut ./data.
+- MAX_PHOTOS : défaut 30.
+- MAX_MEDIA_MB : défaut 45.
+- DEFAULT_QUALITY : 720 ou 1080, défaut 720.
+- TTS_VOICE_MALE : défaut fr-FR-HenriNeural.
+- TTS_VOICE_FEMALE : défaut fr-FR-DeniseNeural.
 
-## Installation et démarrage
-Dépendances système : Python 3.11+, FFmpeg, FFprobe, espeak-ng et polices DejaVu.
+Ne mets jamais de token ni de clé dans GitHub. Configure-les dans les variables secrètes de KELVHOST.
 
+## Dépendances système
+Python 3.11, FFmpeg et FFprobe. eSpeak NG est recommandé comme solution vocale de secours.
+
+## Installation
 ```bash
 pip install -r requirements.txt
 python bot.py
 ```
 
-## Utilisation
-1. Envoyer `/start` au bot.
-2. Envoyer jusqu'à 8 images.
-3. Envoyer `/texte` puis la narration, ou utiliser le bouton IA après avoir configuré `GEMINI_API_KEY`.
-4. Facultatif : envoyer un fichier audio comme musique de fond.
-5. Appuyer sur « Créer la vidéo » ou envoyer `/creer`.
+## Commandes
+/start, /aide, /texte, /ia, /creer, /edit, /qualite, /voix, /musique, /medias, /projets, /reset, /version.
 
-La narration IA est facultative : le bot continue de fonctionner avec une narration saisie manuellement même sans clé Gemini. Les sessions et médias sont conservés en mémoire et dans le dossier temporaire du serveur pendant l'exécution ; une réinitialisation efface les médias de la session.
+Pour /edit, envoie d'abord une vidéo puis :
+```
+/edit 0.05 1.1 1.0
+```
+Ordre des valeurs : luminosité (-0.5 à 0.5), contraste (0.5 à 2), saturation (0 à 2).
 
-Utilise uniquement des images, musiques et sons que tu as le droit de partager. Vérifie et relis toute narration générée par IA avant publication.
+## Mises à jour sans remplacer manuellement les fichiers
+Le bot ne peut pas remplacer de façon fiable le code qui exécute son propre processus. La solution recommandée est l'auto-déploiement du panneau KELVHOST depuis GitHub :
+1. Configurer le dépôt GitHub comme source du serveur, branche main.
+2. Activer l'option de synchronisation/auto-update du panneau si elle existe (dans certains panneaux basés sur Pterodactyl, variables possibles : AUTO_UPDATE=1 et GIT_ADDRESS ; les noms exacts dépendent de l'egg).
+3. Conserver TELEGRAM_BOT_TOKEN et GEMINI_API_KEY dans les variables du panneau, jamais dans le dépôt.
+4. Pour une mise à jour, pousser les changements sur main puis redémarrer le serveur depuis le panneau. Si le panneau récupère le dépôt au démarrage, il télécharge la nouvelle version sans remplacement manuel de ZIP.
+5. Vérifier dans les paramètres KELVHOST la persistance du dossier DATA_DIR. Ne jamais placer les données utilisateurs dans un dossier temporaire.
+
+L'activation initiale de l'auto-update peut nécessiter une configuration du panneau. Elle ne peut pas être activée à distance par le code du bot seul.
+
+## Important
+- Cette version n'a pas encore été exécutée sur KELVHOST : FFmpeg, mémoire disponible, accès Telegram et moteur vocal doivent être validés sur le serveur.
+- La publication directe sur Facebook, YouTube, TikTok et Instagram n'est pas incluse : chaque plateforme exige ses propres API, autorisations et configuration.
+- Utilise uniquement les images, vidéos et musiques que tu as le droit d'utiliser.
