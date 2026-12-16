@@ -1,0 +1,48 @@
+name: Validate and package bot
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+      - name: Check Python syntax
+        run: python -m py_compile bot.py
+      - name: Check Docker build
+        run: docker build -t anime-revolution-ai:ci .
+      - name: Package deployment files
+        run: |
+          mkdir -p dist
+          cp bot.py requirements.txt Dockerfile README.md dist/
+          cat > dist/.env.example <<'EOF'
+          TELEGRAM_BOT_TOKEN=
+          GEMINI_API_KEY=
+          GEMINI_MODEL=gemini-2.5-flash
+          DATA_DIR=/app/data
+          MAX_PHOTOS=30
+          MAX_MEDIA_MB=45
+          DEFAULT_QUALITY=720
+          EOF
+          cd dist && zip -r ../Anime-Revolution-AI-KELVHOST.zip .
+      - name: Upload ZIP
+        uses: actions/upload-artifact@v4
+        with:
+          name: Anime-Revolution-AI-KELVHOST
+          path: Anime-Revolution-AI-KELVHOST.zip
+          retention-days: 30
