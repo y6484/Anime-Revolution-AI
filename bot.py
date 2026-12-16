@@ -10,7 +10,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from telegram import ReplyKeyboardMarkup, Update
+from telegram import BotCommand, ReplyKeyboardMarkup, Update
 from telegram.ext import Application, CommandHandler, ContextTypes, MessageHandler, filters
 
 TOKEN = os.getenv("TELEGRAM_BOT_TOKEN")
@@ -33,8 +33,9 @@ KEYBOARD = ReplyKeyboardMarkup(
     [["🤖 ANALYSE IA", "✍️ NARRATION"],
      ["🎙️ VOIX", "🎵 MUSIQUE"],
      ["📸 MES MÉDIAS", "🎬 CRÉER VIDÉO"],
-     ["✂️ ÉDITER VIDÉO", "⚙️ QUALITÉ"],
-     ["📁 MES PROJETS", "♻️ RÉINITIALISER"],
+     ["✂️ ÉDITER VIDÉO", "📖 CRÉER MANGA PDF"],
+     ["⚙️ QUALITÉ", "📁 MES PROJETS"],
+     ["♻️ RÉINITIALISER"],
      ["🔄 VERSION", "❓ AIDE"]],
     resize_keyboard=True, is_persistent=True, input_field_placeholder="Choisis une action…"
 )
@@ -64,7 +65,73 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await reply(update, "🎬 ANIME RÉVOLUTION AI — V3\n\nEnvoie plusieurs photos ou vidéos, puis choisis Analyse IA ou Créer vidéo.\n\nJusqu'à 30 photos par projet (limite configurable). Montage léger adapté aux serveurs 2 Go RAM.")
 
 async def help_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await reply(update, "Commandes : /start /ia /texte /creer /edit /qualite /voix /musique /medias /projets /reset /version\n\nPhotos : envoie-les une par une ou en album. Vidéos : MP4/MOV. Audio : MP3/M4A/OGG/WAV. Utilise uniquement des médias dont tu as les droits.")
+    await reply(update, "Commandes : /start /ia /texte /creer /edit /pdf /qualite /voix /musique /medias /projets /reset /version\n\nPhotos : envoie-les une par une ou en album. Vidéos : MP4/MOV. Audio : MP3/M4A/OGG/WAV. Utilise uniquement des médias dont tu as les droits.")
+
+async def create_manga_pdf(update, context):
+    s = session(update.effective_user.id)
+    if not s["photos"]:
+        await reply(update, "📖 Envoie d’abord les pages de ton chapitre en images, dans l’ordre de lecture. Jusqu’à 30 images par projet.")
+        return
+    title = " ".join(context.args).strip()
+    if not title:
+        context.user_data["awaiting_pdf_title"] = True
+        await reply(update, "📖 Envoie maintenant le titre de ton chapitre PDF.")
+        return
+    await build_manga_pdf(update, context, title)
+
+async def build_manga_pdf(update, context, title):
+    uid = update.effective_user.id
+    s = session(uid)
+    pages = list(s["photos"])
+    if not pages:
+        await reply(update, "Aucune page image trouvée. Envoie tes pages puis relance /pdf.")
+        return
+    if uid in ACTIVE_JOBS:
+        await reply(update, "⏳ Une autre création est déjà en cours. Attends sa fin.")
+        return
+    ACTIVE_JOBS.add(uid)
+    status = await update.effective_message.reply_text("📚 Préparation de ton chapitre PDF…")
+    safe_title = "".join(ch if ch.isalnum() or ch in " -_" else "_" for ch in title).strip()[:70] or "chapitre_manga"
+    output = s["folder"] / (safe_title.replace(" ", "_") + ".pdf")
+    def render_pdf():
+        from reportlab.lib.pagesizes import A4
+        from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+        from reportlab.lib import colors
+        from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Image, PageBreak, KeepTogether
+        from reportlab.lib.units import mm
+        styles = getSampleStyleSheet()
+        cover = ParagraphStyle("Cover", parent=styles["Title"], alignment=1, fontSize=25, leading=31, textColor=colors.HexColor("#35205c"), spaceAfter=18)
+        subtitle = ParagraphStyle("Subtitle", parent=styles["Normal"], alignment=1, fontSize=11, textColor=colors.HexColor("#666666"))
+        doc = SimpleDocTemplate(str(output), pagesize=A4, rightMargin=14*mm, leftMargin=14*mm, topMargin=17*mm, bottomMargin=18*mm, title=title[:200], author="Anime Révolution AI")
+        escaped_title = title.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        story = [Spacer(1, 55*mm), Paragraph(escaped_title, cover), Spacer(1, 5*mm), Paragraph(f"Chapitre manga — {len(pages)} pages", subtitle), Spacer(1, 8*mm), Paragraph("Créé avec Anime Révolution AI", subtitle), PageBreak()]
+        max_w, max_h = A4[0] - 28*mm, A4[1] - 39*mm
+        for index, path in enumerate(pages):
+            page_image = Image(str(path))
+            page_image._restrictSize(max_w, max_h)
+            story.append(KeepTogether([page_image, Spacer(1, 3*mm), Paragraph(f"Page {index+1}", subtitle)]))
+            if index < len(pages)-1:
+                story.append(PageBreak())
+        def footer(canvas, document):
+            canvas.saveState()
+            canvas.setFont("Helvetica", 8)
+            canvas.setFillColor(colors.HexColor("#777777"))
+            canvas.drawCentredString(A4[0]/2, 8*mm, f"Anime Révolution AI  •  {document.page}")
+            canvas.restoreState()
+        doc.build(story, onFirstPage=footer, onLaterPages=footer)
+    try:
+        await asyncio.to_thread(render_pdf)
+        if not output.exists() or output.stat().st_size == 0:
+            raise RuntimeError("Le PDF n’a pas été créé.")
+        await status.edit_text("✅ Ton chapitre manga PDF est prêt !")
+        with output.open("rb") as pdf_file:
+            await update.effective_message.reply_document(pdf_file, filename=output.name, caption=f"📖 {title} — {len(pages)} pages")
+        with sqlite3.connect(DB) as con:
+            con.execute("INSERT INTO projects(user_id,title,output_path,status) VALUES(?,?,?,?)", (uid, output.name, str(output), "pdf_done"))
+    except Exception as e:
+        await status.edit_text("❌ Création PDF impossible : " + str(e)[:500])
+    finally:
+        ACTIVE_JOBS.discard(uid)
 
 async def set_script(update, context):
     text = " ".join(context.args).strip()
@@ -82,6 +149,10 @@ async def set_script(update, context):
 
 async def receive_text(update, context):
     text = (update.message.text or "").strip()
+    if context.user_data.get("awaiting_pdf_title"):
+        context.user_data["awaiting_pdf_title"] = False
+        await build_manga_pdf(update, context, text)
+        return
     if context.user_data.get("awaiting_trim"):
         context.user_data["awaiting_trim"] = False
         await trim_video(update, context, text)
@@ -98,6 +169,7 @@ async def receive_text(update, context):
         "🤖 ANALYSE IA": ai_script, "✍️ NARRATION": set_script,
         "🎙️ VOIX": voice_menu, "🎵 MUSIQUE": music_menu,
         "📸 MES MÉDIAS": media_count, "🎬 CRÉER VIDÉO": create_video,
+        "📖 CRÉER MANGA PDF": create_manga_pdf,
         "✂️ ÉDITER VIDÉO": edit_menu, "⚙️ QUALITÉ": quality_menu,
         "✨ Luminosité +": select_edit_action, "🎨 Contraste +": select_edit_action,
         "🌈 Saturation +": select_edit_action, "🐢 Ralentir": select_edit_action,
@@ -410,9 +482,16 @@ async def version(update, context):
 
 async def post_init(app):
     db_init()
-    for cmd, desc in [("start","Ouvrir le menu"),("aide","Afficher l'aide"),("texte","Ajouter une narration"),("ia","Analyser les images"),("creer","Créer une vidéo"),("edit","Modifier une vidéo"),("qualite","Changer la qualité"),("voix","Changer la voix"),("musique","Ajouter une musique"),("medias","Voir les médias"),("projets","Voir les projets"),("reset","Réinitialiser"),("version","Afficher la version")]:
-        await app.bot.set_my_commands([]) if False else asyncio.sleep(0)
-    await app.bot.set_my_commands([])
+    commands = [
+        ("start", "Ouvrir le menu"), ("aide", "Afficher l’aide"),
+        ("texte", "Ajouter une narration"), ("ia", "Analyser les images"),
+        ("creer", "Créer une vidéo"), ("edit", "Modifier une vidéo"),
+        ("pdf", "Créer un chapitre manga PDF"), ("qualite", "Changer la qualité"),
+        ("voix", "Changer la voix"), ("musique", "Ajouter une musique"),
+        ("medias", "Voir les médias"), ("projets", "Voir les projets"),
+        ("reset", "Réinitialiser"), ("version", "Afficher la version")
+    ]
+    await app.bot.set_my_commands([BotCommand(name, description) for name, description in commands])
 
 def main():
     if not TOKEN:
@@ -427,6 +506,7 @@ def main():
     app.add_handler(CommandHandler("ia", ai_script))
     app.add_handler(CommandHandler("creer", create_video))
     app.add_handler(CommandHandler("edit", edit_menu))
+    app.add_handler(CommandHandler("pdf", create_manga_pdf))
     app.add_handler(CommandHandler("qualite", quality_menu))
     app.add_handler(CommandHandler("voix", voice_menu))
     app.add_handler(CommandHandler("musique", music_menu))
