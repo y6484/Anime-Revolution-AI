@@ -1,16 +1,154 @@
 import asyncio
+import logging
 import os
 import shutil
+import sys
 import tempfile
+import time
+from collections import deque
 from pathlib import Path
 
 import edge_tts
 from gtts import gTTS
-from telegram import Update
-from telegram.ext import Application, CommandHandler, ContextTypes, MessageHandler, filters
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
+from telegram.ext import Application, CallbackQueryHandler, CommandHandler, ContextTypes, MessageHandler, filters
 
 TOKEN = os.getenv("TELEGRAM_BOT_TOKEN")
 VOICE = "fr-FR-HenriNeural"
+
+# Configure ADMIN_IDS as comma-separated numeric Telegram user IDs.
+ADMIN_IDS = {
+    int(value.strip())
+    for value in os.getenv("ADMIN_IDS", "").split(",")
+    if value.strip().isdigit()
+}
+STARTED_AT = time.monotonic()
+RECENT_LOGS = deque(maxlen=80)
+
+class MemoryLogHandler(logging.Handler):
+    def emit(self, record):
+        try:
+            RECENT_LOGS.append(self.format(record))
+        except Exception:
+            self.handleError(record)
+
+_root_logger = logging.getLogger()
+_root_logger.setLevel(logging.INFO)
+if not any(isinstance(handler, MemoryLogHandler) for handler in _root_logger.handlers):
+    _memory_handler = MemoryLogHandler()
+    _memory_handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
+    _root_logger.addHandler(_memory_handler)
+
+def is_admin(user_id):
+    return user_id is not None and user_id in ADMIN_IDS
+
+async def maintenance_blocked(update, context):
+    user = update.effective_user
+    if context.application.bot_data.get("maintenance", False) and not is_admin(user.id if user else None):
+        if update.message:
+            await update.message.reply_text("🛠️ Anime Révolution AI est temporairement en maintenance. Réessaie plus tard.")
+        return True
+    return False
+
+def admin_keyboard(maintenance):
+    maintenance_label = "🟢 Désactiver maintenance" if maintenance else "🟠 Activer maintenance"
+    return InlineKeyboardMarkup([
+        [
+            InlineKeyboardButton("📊 État du bot", callback_data="admin:status"),
+            InlineKeyboardButton(maintenance_label, callback_data="admin:maintenance"),
+        ],
+        [
+            InlineKeyboardButton("📜 Journaux récents", callback_data="admin:logs"),
+            InlineKeyboardButton("🔄 Redémarrer", callback_data="admin:restart"),
+        ],
+        [
+            InlineKeyboardButton("🚀 Mise à jour", callback_data="admin:update_info"),
+        ],
+    ])
+
+async def admin_menu(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    user = update.effective_user
+    if not is_admin(user.id if user else None):
+        await update.message.reply_text("⛔ Accès réservé à l'administrateur.")
+        return
+    maintenance = context.application.bot_data.get("maintenance", False)
+    await update.message.reply_text(
+        "⚙️ **ANIME RÉVOLUTION AI — ADMIN**\nChoisis une action :",
+        reply_markup=admin_keyboard(maintenance),
+        parse_mode="Markdown",
+    )
+
+async def show_admin_menu(query, context):
+    maintenance = context.application.bot_data.get("maintenance", False)
+    await query.edit_message_text(
+        "⚙️ **ANIME RÉVOLUTION AI — ADMIN**\nChoisis une action :",
+        reply_markup=admin_keyboard(maintenance),
+        parse_mode="Markdown",
+    )
+
+async def admin_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    if not is_admin(query.from_user.id):
+        await query.answer("Accès refusé.", show_alert=True)
+        return
+    await query.answer()
+    action = query.data.split(":", 1)[1]
+
+    if action == "menu":
+        await show_admin_menu(query, context)
+    elif action == "status":
+        uptime = max(0, int(time.monotonic() - STARTED_AT))
+        hours, remainder = divmod(uptime, 3600)
+        minutes, seconds = divmod(remainder, 60)
+        maintenance = "activée" if context.application.bot_data.get("maintenance", False) else "désactivée"
+        message = (
+            "📊 **ÉTAT DU BOT**\n"
+            f"• Processus : actif\n"
+            f"• Temps depuis démarrage : {hours} h {minutes} min {seconds} s\n"
+            f"• Sessions en mémoire : {len(SESSIONS)}\n"
+            f"• Maintenance : {maintenance}\n"
+            f"• Administrateurs configurés : {len(ADMIN_IDS)}"
+        )
+        await query.edit_message_text(message, reply_markup=InlineKeyboardMarkup([
+            [InlineKeyboardButton("⬅️ Retour", callback_data="admin:menu")]
+        ]), parse_mode="Markdown")
+    elif action == "maintenance":
+        new_value = not context.application.bot_data.get("maintenance", False)
+        context.application.bot_data["maintenance"] = new_value
+        logging.info("Maintenance %s par admin %s", "activée" if new_value else "désactivée", query.from_user.id)
+        await show_admin_menu(query, context)
+    elif action == "logs":
+        lines = list(RECENT_LOGS)[-12:]
+        body = "\n".join(lines) if lines else "Aucun journal récent en mémoire."
+        await query.edit_message_text(
+            "📜 **JOURNAUX RÉCENTS**\n\n" + body[-3500:],
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Retour", callback_data="admin:menu")]]),
+        )
+    elif action == "restart":
+        await query.edit_message_text(
+            "⚠️ Confirmer le redémarrage du bot ?",
+            reply_markup=InlineKeyboardMarkup([[
+                InlineKeyboardButton("Oui, redémarrer", callback_data="admin:restart_yes"),
+                InlineKeyboardButton("Annuler", callback_data="admin:menu"),
+            ]]),
+        )
+    elif action == "restart_yes":
+        logging.warning("Redémarrage demandé par admin %s", query.from_user.id)
+        await query.edit_message_text("🔄 Redémarrage en cours…")
+        os.execv(sys.executable, [sys.executable] + sys.argv)
+    elif action == "update_info":
+        await query.edit_message_text(
+            "🚀 **MISE À JOUR**\n\n"
+            "Le bot ne possède pas encore les accès sécurisés à l'API de ton hébergeur. "
+            "Pour appliquer une nouvelle version, ton ami doit redéployer le dépôt depuis son serveur. "
+            "Le bouton de mise à jour automatique pourra être ajouté quand l'hébergeur sera connu.",
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Retour", callback_data="admin:menu")]]),
+            parse_mode="Markdown",
+        )
+
+async def show_id(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await update.message.reply_text(f"Ton identifiant Telegram est : {update.effective_user.id}")
+
 
 async def generate_voice(text, audio_path):
     """Use Google TTS first, Edge TTS second, then an offline French voice."""
@@ -80,11 +218,15 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(HELP)
 
 async def reset(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if await maintenance_blocked(update, context):
+        return
     SESSIONS.pop(update.effective_user.id, None)
     context.user_data["awaiting_script"] = False
     await update.message.reply_text("Session réinitialisée. Envoie de nouvelles images.")
 
 async def set_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if await maintenance_blocked(update, context):
+        return
     text = " ".join(context.args).strip()
     if text:
         session_for(update.effective_user.id)["script"] = text
@@ -94,12 +236,16 @@ async def set_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text("Envoie maintenant ta narration originale en français dans un seul message.")
 
 async def receive_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if await maintenance_blocked(update, context):
+        return
     if context.user_data.get("awaiting_script"):
         session_for(update.effective_user.id)["script"] = update.message.text.strip()
         context.user_data["awaiting_script"] = False
         await update.message.reply_text("Narration enregistrée ! Envoie /creer pour générer la vidéo.")
 
 async def receive_photo(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if await maintenance_blocked(update, context):
+        return
     session = session_for(update.effective_user.id)
     if len(session["images"]) >= 8:
         await update.message.reply_text("Maximum 8 images pour cette première version. Envoie /creer.")
@@ -114,6 +260,8 @@ async def receive_photo(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(f"Image {len(session['images'])}/8 reçue.")
 
 async def create_video(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if await maintenance_blocked(update, context):
+        return
     session = session_for(update.effective_user.id)
     if not session["images"]:
         await update.message.reply_text("Envoie d'abord au moins une image.")
@@ -172,7 +320,11 @@ def main():
     if not TOKEN:
         raise RuntimeError("La variable TELEGRAM_BOT_TOKEN est absente.")
     app = Application.builder().token(TOKEN).build()
+    app.bot_data["maintenance"] = False
     app.add_handler(CommandHandler("start", start))
+    app.add_handler(CommandHandler("id", show_id))
+    app.add_handler(CommandHandler("admin", admin_menu))
+    app.add_handler(CallbackQueryHandler(admin_callback, pattern=r"^admin:"))
     app.add_handler(CommandHandler("aide", start))
     app.add_handler(CommandHandler("reset", reset))
     app.add_handler(CommandHandler("texte", set_text))
