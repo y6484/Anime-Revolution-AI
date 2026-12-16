@@ -2,448 +2,382 @@ import asyncio
 import base64
 import json
 import os
-import re
 import shutil
+import sqlite3
 import subprocess
 import tempfile
 import urllib.error
 import urllib.request
 from pathlib import Path
 
-import edge_tts
-from gtts import gTTS
-from telegram import InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardMarkup, Update
-from telegram.ext import (
-    Application, CallbackQueryHandler, CommandHandler, ContextTypes,
-    MessageHandler, filters,
-)
+from telegram import ReplyKeyboardMarkup, Update
+from telegram.ext import Application, CommandHandler, ContextTypes, MessageHandler, filters
 
 TOKEN = os.getenv("TELEGRAM_BOT_TOKEN")
-VOICE = os.getenv("TTS_VOICE", "fr-FR-HenriNeural")
-GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
+GEMINI_KEY = os.getenv("GEMINI_API_KEY")
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
-MAX_IMAGES = 8
-MAX_SCRIPT_CHARS = 12000
-MAX_MUSIC_BYTES = 15 * 1024 * 1024
+DATA = Path(os.getenv("DATA_DIR", "./data"))
+MAX_PHOTOS = int(os.getenv("MAX_PHOTOS", "30"))
+MAX_MEDIA_MB = int(os.getenv("MAX_MEDIA_MB", "45"))
+MAX_SCRIPT = 12000
+MAX_VIDEO_SECONDS = int(os.getenv("MAX_VIDEO_SECONDS", "180"))
+DEFAULT_QUALITY = os.getenv("DEFAULT_QUALITY", "720")
+VOICE_MALE = os.getenv("TTS_VOICE_MALE", "fr-FR-HenriNeural")
+VOICE_FEMALE = os.getenv("TTS_VOICE_FEMALE", "fr-FR-DeniseNeural")
+DATA.mkdir(parents=True, exist_ok=True)
+(DB := DATA / "projects.sqlite3").touch(exist_ok=True)
 SESSIONS = {}
+ACTIVE_JOBS = set()
 
-HELP = (
-    "🎬 Bienvenue sur Anime Révolution AI — Version 2 !\n\n"
-    "1. Envoie jusqu'à 8 images.\n"
-    "2. Envoie /texte puis ta narration française, ou /ia pour une proposition par IA.\n"
-    "3. Facultatif : envoie un fichier audio comme musique de fond.\n"
-    "4. Appuie sur Créer la vidéo ou utilise /creer.\n\n"
-    "Commandes : /texte, /ia, /musique, /creer, /reset, /aide"
+KEYBOARD = ReplyKeyboardMarkup(
+    [["🤖 ANALYSE IA", "✍️ NARRATION"],
+     ["🎙️ VOIX", "🎵 MUSIQUE"],
+     ["📸 MES MÉDIAS", "🎬 CRÉER VIDÉO"],
+     ["✂️ ÉDITER VIDÉO", "⚙️ QUALITÉ"],
+     ["📁 MES PROJETS", "♻️ RÉINITIALISER"],
+     ["🔄 VERSION", "❓ AIDE"]],
+    resize_keyboard=True, is_persistent=True, input_field_placeholder="Choisis une action…"
 )
 
-def main_keyboard():
-    # Clavier Telegram permanent : les boutons restent visibles sous la zone de saisie.
-    return ReplyKeyboardMarkup(
-        [
-            ["🤖 ANALYSE IA", "✍️ NARRATION"],
-            ["🎵 MUSIQUE", "🎬 CRÉER VIDÉO"],
-            ["📸 MES IMAGES", "♻️ RÉINITIALISER"],
-            ["❓ AIDE"],
-        ],
-        resize_keyboard=True,
-        is_persistent=True,
-        input_field_placeholder="Choisis une action…",
-    )
+def db_init():
+    with sqlite3.connect(DB) as con:
+        con.execute("""CREATE TABLE IF NOT EXISTS projects(
+            id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            title TEXT, output_path TEXT, status TEXT DEFAULT 'created')""")
 
-def session_for(user_id):
-    return SESSIONS.setdefault(user_id, {"images": [], "script": "", "music": None})
+def session(uid):
+    if uid not in SESSIONS:
+        folder = DATA / "users" / str(uid)
+        folder.mkdir(parents=True, exist_ok=True)
+        SESSIONS[uid] = {"folder": folder, "photos": [], "videos": [], "music": None,
+                         "script": "", "voice": "male", "quality": DEFAULT_QUALITY,
+                         "edit": {"brightness": 0, "contrast": 1, "saturation": 1}}
+    return SESSIONS[uid]
 
-def run_process(*args):
-    return subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True)
+def run(*args):
+    return subprocess.run(args, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 
-async def generate_voice(text, audio_path):
-    errors = []
-    try:
-        await asyncio.to_thread(
-            lambda: gTTS(text=text, lang="fr", slow=False).save(str(audio_path))
-        )
-        if audio_path.exists() and audio_path.stat().st_size:
-            return
-        errors.append("Google TTS n'a produit aucun fichier.")
-    except Exception as exc:
-        errors.append(f"Google TTS: {str(exc)[:160]}")
-    try:
-        await edge_tts.Communicate(text, VOICE).save(str(audio_path))
-        if audio_path.exists() and audio_path.stat().st_size:
-            return
-        errors.append("Edge TTS n'a produit aucun fichier.")
-    except Exception as exc:
-        errors.append(f"Edge TTS: {str(exc)[:160]}")
-    wav_path = audio_path.with_suffix(".wav")
-    try:
-        proc = await asyncio.create_subprocess_exec(
-            "espeak-ng", "-v", "fr", "-s", "150", "-w", str(wav_path), text,
-            stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE,
-        )
-        _, err = await proc.communicate()
-        if proc.returncode or not wav_path.exists() or not wav_path.stat().st_size:
-            raise RuntimeError(err.decode(errors="ignore")[-250:])
-        proc = await asyncio.create_subprocess_exec(
-            "ffmpeg", "-y", "-i", str(wav_path), "-codec:a", "libmp3lame",
-            "-q:a", "4", str(audio_path),
-            stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE,
-        )
-        _, err = await proc.communicate()
-        if proc.returncode or not audio_path.exists() or not audio_path.stat().st_size:
-            raise RuntimeError(err.decode(errors="ignore")[-250:])
-    except Exception as exc:
-        errors.append(f"Voix hors ligne: {str(exc)[:160]}")
-        raise RuntimeError("Impossible de créer la narration. " + " | ".join(errors)) from exc
-    finally:
-        wav_path.unlink(missing_ok=True)
-
-def media_duration(path):
-    result = run_process(
-        "ffprobe", "-v", "error", "-show_entries", "format=duration",
-        "-of", "default=noprint_wrappers=1:nokey=1", str(path),
-    )
-    return max(1.0, float(result.stdout.decode().strip()))
-
-def split_caption_text(text, max_chars=76):
-    words = text.split()
-    lines, current = [], ""
-    for word in words:
-        candidate = f"{current} {word}".strip()
-        if len(candidate) > max_chars and current:
-            lines.append(current)
-            current = word
-        else:
-            current = candidate
-    if current:
-        lines.append(current)
-    return lines or [text]
-
-def make_srt(text, duration, path):
-    chunks = split_caption_text(text)
-    weights = [max(1, len(chunk.split())) for chunk in chunks]
-    total = sum(weights)
-    cursor = 0.0
-    entries = []
-    for index, (chunk, weight) in enumerate(zip(chunks, weights), 1):
-        start = cursor
-        cursor += duration * weight / total
-        end = min(duration, cursor)
-        def stamp(value):
-            millis = int(value * 1000)
-            hours, millis = divmod(millis, 3600000)
-            minutes, millis = divmod(millis, 60000)
-            seconds, millis = divmod(millis, 1000)
-            return f"{hours:02d}:{minutes:02d}:{seconds:02d},{millis:03d}"
-        entries.append(f"{index}\n{stamp(start)} --> {stamp(end)}\n{chunk}\n")
-    path.write_text("\n".join(entries), encoding="utf-8")
-
-async def ask_gemini_for_script(image_paths):
-    if not GEMINI_API_KEY:
-        raise RuntimeError(
-            "La fonction IA nécessite la variable GEMINI_API_KEY dans les variables "
-            "d'environnement de ton hébergeur. Le bot continue de fonctionner sans elle."
-        )
-    parts = [{
-        "text": (
-            "Tu aides à créer une vidéo de commentaire anime en français. "
-            "Observe uniquement les images fournies, ne prétends pas connaître les "
-            "événements non visibles. Rédige une narration originale de 120 à 180 mots, "
-            "dynamique et claire, sans reproduire de dialogue ou de texte protégé. "
-            "Si le personnage ou la scène est incertain, indique-le prudemment. "
-            "Réponds uniquement avec la narration."
-        )
-    }]
-    for image_path in image_paths[:MAX_IMAGES]:
-        data = base64.b64encode(Path(image_path).read_bytes()).decode("ascii")
-        parts.append({
-            "inline_data": {"mime_type": "image/jpeg", "data": data}
-        })
-    payload = json.dumps({"contents": [{"parts": parts}]}, ensure_ascii=False).encode("utf-8")
-    url = (
-        f"https://generativelanguage.googleapis.com/v1beta/models/"
-        f"{GEMINI_MODEL}:generateContent?key={GEMINI_API_KEY}"
-    )
-    request = urllib.request.Request(
-        url, data=payload, headers={"Content-Type": "application/json"}, method="POST"
-    )
-    def send():
-        with urllib.request.urlopen(request, timeout=90) as response:
-            return json.loads(response.read().decode("utf-8"))
-    try:
-        result = await asyncio.to_thread(send)
-        return result["candidates"][0]["content"]["parts"][0]["text"].strip()
-    except urllib.error.HTTPError as exc:
-        detail = exc.read().decode("utf-8", errors="ignore")[:300]
-        raise RuntimeError(f"Erreur du service IA ({exc.code}) : {detail}") from exc
-    except Exception as exc:
-        raise RuntimeError(f"Analyse IA impossible : {str(exc)[:250]}") from exc
+async def reply(update, text):
+    await update.effective_message.reply_text(text, reply_markup=KEYBOARD)
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.effective_message.reply_text(HELP, reply_markup=main_keyboard())
+    await reply(update, "🎬 ANIME RÉVOLUTION AI — V3\n\nEnvoie plusieurs photos ou vidéos, puis choisis Analyse IA ou Créer vidéo.\n\nJusqu'à 30 photos par projet (limite configurable). Montage léger adapté aux serveurs 2 Go RAM.")
 
-async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await start(update, context)
+async def help_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await reply(update, "Commandes : /start /ia /texte /creer /edit /qualite /voix /musique /medias /projets /reset /version\n\nPhotos : envoie-les une par une ou en album. Vidéos : MP4/MOV. Audio : MP3/M4A/OGG/WAV. Utilise uniquement des médias dont tu as les droits.")
 
-async def ask_for_script(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    context.user_data["awaiting_script"] = True
-    await update.effective_message.reply_text(
-        "✍️ Envoie maintenant ta narration originale en français dans un seul message.",
-        reply_markup=main_keyboard(),
-    )
-
-async def ask_for_music(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.effective_message.reply_text(
-        "🎵 Envoie un fichier audio (MP3, M4A, WAV ou OGG) comme musique de fond. "
-        "Utilise uniquement un son que tu as le droit d'utiliser.",
-        reply_markup=main_keyboard(),
-    )
-
-async def show_images(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    images = session_for(update.effective_user.id)["images"]
-    await update.effective_message.reply_text(
-        f"📸 Tu as envoyé {len(images)}/{MAX_IMAGES} images.",
-        reply_markup=main_keyboard(),
-    )
-
-async def reset_session(update: Update, context: ContextTypes.DEFAULT_TYPE, answer=True):
-    user_id = update.effective_user.id
-    SESSIONS.pop(user_id, None)
-    context.user_data["awaiting_script"] = False
-    folder = Path(tempfile.gettempdir()) / f"anime_revo_{user_id}"
-    shutil.rmtree(folder, ignore_errors=True)
-    if answer and update.effective_message:
-        await update.effective_message.reply_text(
-            "Session réinitialisée. Envoie de nouvelles images !", reply_markup=main_keyboard()
-        )
-
-async def reset(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await reset_session(update, context)
-
-async def set_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
+async def set_script(update, context):
     text = " ".join(context.args).strip()
-    if text:
-        if len(text) > MAX_SCRIPT_CHARS:
-            await update.message.reply_text("Narration trop longue : limite de 12 000 caractères.")
-            return
-        session_for(update.effective_user.id)["script"] = text
-        context.user_data["awaiting_script"] = False
-        await update.message.reply_text("✅ Narration enregistrée. Appuie sur Créer la vidéo.")
-    else:
+    s = session(update.effective_user.id)
+    if not text:
         context.user_data["awaiting_script"] = True
-        await update.message.reply_text("Envoie ta narration originale en français dans un seul message.")
+        await reply(update, "✍️ Envoie maintenant ta narration française.")
+        return
+    if len(text) > MAX_SCRIPT:
+        await reply(update, f"Texte trop long (maximum {MAX_SCRIPT} caractères).")
+        return
+    s["script"] = text
+    context.user_data["awaiting_script"] = False
+    await reply(update, "✅ Narration enregistrée.")
 
-async def receive_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    text = update.message.text.strip()
-
-    # Si le bot attend une narration, le message est traité comme du texte libre.
+async def receive_text(update, context):
+    text = (update.message.text or "").strip()
     if context.user_data.get("awaiting_script"):
-        if len(text) > MAX_SCRIPT_CHARS:
-            await update.message.reply_text("Narration trop longue : limite de 12 000 caractères.")
+        if len(text) > MAX_SCRIPT:
+            await reply(update, "Narration trop longue.")
             return
-        session_for(update.effective_user.id)["script"] = text
+        session(update.effective_user.id)["script"] = text
         context.user_data["awaiting_script"] = False
-        await update.message.reply_text("✅ Narration enregistrée !", reply_markup=main_keyboard())
+        await reply(update, "✅ Narration enregistrée.")
         return
-
-    # Les boutons du clavier permanent sont reçus comme des messages texte.
     actions = {
-        "🤖 ANALYSE IA": ai_script,
-        "✍️ NARRATION": ask_for_script,
-        "🎵 MUSIQUE": ask_for_music,
-        "🎬 CRÉER VIDÉO": create_video,
-        "📸 MES IMAGES": show_images,
-        "♻️ RÉINITIALISER": reset,
-        "❓ AIDE": help_command,
+        "🤖 ANALYSE IA": ai_script, "✍️ NARRATION": set_script,
+        "🎙️ VOIX": voice_menu, "🎵 MUSIQUE": music_menu,
+        "📸 MES MÉDIAS": media_count, "🎬 CRÉER VIDÉO": create_video,
+        "✂️ ÉDITER VIDÉO": edit_menu, "⚙️ QUALITÉ": quality_menu,
+        "📁 MES PROJETS": projects, "♻️ RÉINITIALISER": reset,
+        "🔄 VERSION": version, "❓ AIDE": help_cmd
     }
-    action = actions.get(text)
-    if action:
-        await action(update, context)
+    fn = actions.get(text)
+    if fn:
+        await fn(update, context)
 
-async def receive_photo(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    session = session_for(update.effective_user.id)
-    if len(session["images"]) >= MAX_IMAGES:
-        await update.message.reply_text(f"Maximum {MAX_IMAGES} images. Appuie sur Créer la vidéo.")
-        return
-    photo = update.message.photo[-1]
-    remote = await context.bot.get_file(photo.file_id)
-    folder = Path(tempfile.gettempdir()) / f"anime_revo_{update.effective_user.id}"
-    folder.mkdir(parents=True, exist_ok=True)
-    path = folder / f"image_{len(session['images']) + 1:02d}.jpg"
-    await remote.download_to_drive(path)
-    session["images"].append(str(path))
-    await update.message.reply_text(
-        f"🖼️ Image {len(session['images'])}/{MAX_IMAGES} reçue.", reply_markup=main_keyboard()
-    )
+async def download_media(update, context, file_id, name, kind):
+    s = session(update.effective_user.id)
+    folder = s["folder"]
+    tgfile = await context.bot.get_file(file_id)
+    path = folder / name
+    await tgfile.download_to_drive(path)
+    if kind == "photo":
+        s["photos"].append(path)
+    elif kind == "video":
+        s["videos"].append(path)
+    else:
+        s["music"] = path
+    await reply(update, f"✅ Fichier reçu : {name}")
 
-async def receive_music(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    audio = update.message.audio or update.message.voice
-    if not audio:
+async def receive_photo(update, context):
+    s = session(update.effective_user.id)
+    if len(s["photos"]) >= MAX_PHOTOS:
+        await reply(update, f"Limite de {MAX_PHOTOS} photos atteinte.")
         return
-    if audio.file_size and audio.file_size > MAX_MUSIC_BYTES:
-        await update.message.reply_text("Fichier trop volumineux. Limite : 15 Mo.")
-        return
-    remote = await context.bot.get_file(audio.file_id)
-    folder = Path(tempfile.gettempdir()) / f"anime_revo_{update.effective_user.id}"
-    folder.mkdir(parents=True, exist_ok=True)
-    suffix = Path(audio.file_name or "background.mp3").suffix.lower()
-    if suffix not in {".mp3", ".m4a", ".ogg", ".wav", ".aac", ".mp4"}:
-        suffix = ".audio"
-    path = folder / f"background{suffix}"
-    await remote.download_to_drive(path)
-    session_for(update.effective_user.id)["music"] = str(path)
-    await update.message.reply_text(
-        "🎵 Musique de fond enregistrée. Elle sera mixée doucement avec la narration.",
-        reply_markup=main_keyboard()
-    )
+    p = update.message.photo[-1]
+    await download_media(update, context, p.file_id, f"photo_{len(s['photos'])+1:02d}.jpg", "photo")
 
-async def ai_script(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    session = session_for(update.effective_user.id)
-    if not session["images"]:
-        await update.effective_message.reply_text("Envoie d'abord au moins une image.")
+async def receive_video(update, context):
+    v = update.message.video or update.message.document
+    if not v:
         return
-    status = await update.effective_message.reply_text("🤖 Analyse des images en cours…")
+    if v.file_size and v.file_size > MAX_MEDIA_MB * 1024 * 1024:
+        await reply(update, f"Vidéo trop volumineuse. Limite : {MAX_MEDIA_MB} Mo.")
+        return
+    ext = Path(getattr(v, "file_name", None) or "source.mp4").suffix.lower()
+    if ext not in {".mp4", ".mov", ".mkv", ".webm"}:
+        ext = ".mp4"
+    s = session(update.effective_user.id)
+    await download_media(update, context, v.file_id, f"video_{len(s['videos'])+1:02d}{ext}", "video")
+
+async def receive_audio(update, context):
+    a = update.message.audio or update.message.voice or update.message.document
+    if not a:
+        return
+    if a.file_size and a.file_size > 15 * 1024 * 1024:
+        await reply(update, "Audio trop volumineux : maximum 15 Mo.")
+        return
+    await download_media(update, context, a.file_id, "background_audio", "audio")
+
+async def media_count(update, context):
+    s = session(update.effective_user.id)
+    await reply(update, f"📸 Photos : {len(s['photos'])}/{MAX_PHOTOS}\n🎞️ Vidéos : {len(s['videos'])}\n🎵 Musique : {'oui' if s['music'] else 'non'}")
+
+async def music_menu(update, context):
+    context.user_data["awaiting_music"] = True
+    await reply(update, "🎵 Envoie un fichier audio MP3, M4A, WAV ou OGG.")
+
+async def voice_menu(update, context):
+    s = session(update.effective_user.id)
+    s["voice"] = "female" if s["voice"] == "male" else "male"
+    await reply(update, f"🎙️ Voix sélectionnée : {'féminine' if s['voice']=='female' else 'masculine'}. Utilise /voix pour basculer.")
+
+async def quality_menu(update, context):
+    s = session(update.effective_user.id)
+    s["quality"] = "1080" if s["quality"] == "720" else "720"
+    await reply(update, f"⚙️ Qualité choisie : {s['quality']}p. Sur un serveur 2 Go, 720p est recommandé.")
+
+async def ai_script(update, context):
+    s = session(update.effective_user.id)
+    images = s["photos"]
+    if not images:
+        await reply(update, "Envoie d'abord des photos.")
+        return
+    if not GEMINI_KEY:
+        await reply(update, "La fonction IA nécessite GEMINI_API_KEY dans les variables secrètes de l'hébergeur.")
+        return
+    status = await update.effective_message.reply_text("🤖 Analyse IA en cours…")
+    parts = [{"text": "Observe ces images et rédige une narration originale en français de 120 à 180 mots. Ne suppose pas les événements invisibles. Si tu n'identifies pas un personnage, reste prudent. N'imite aucun dialogue protégé."}]
+    for path in images[:12]:
+        raw = await asyncio.to_thread(path.read_bytes)
+        parts.append({"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(raw).decode()}})
+    payload = json.dumps({"contents":[{"parts":parts}]}).encode()
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent?key={GEMINI_KEY}"
+    req = urllib.request.Request(url, data=payload, headers={"Content-Type":"application/json"})
+    def ask():
+        with urllib.request.urlopen(req, timeout=75) as r:
+            return json.loads(r.read())
     try:
-        script = await ask_gemini_for_script(session["images"])
-        session["script"] = script[:MAX_SCRIPT_CHARS]
-        context.user_data["awaiting_script"] = False
-        await status.edit_text(
-            "✅ Proposition de narration créée ! Vérifie-la, puis envoie /creer.\n\n" + session["script"][:3500],
-            reply_markup=main_keyboard()
-        )
-    except Exception as exc:
-        await status.edit_text(str(exc))
+        result = await asyncio.to_thread(ask)
+        s["script"] = result["candidates"][0]["content"]["parts"][0]["text"].strip()[:MAX_SCRIPT]
+        await status.edit_text("✅ Narration proposée :\n\n" + s["script"][:3500] + "\n\nTu peux l'envoyer à nouveau via /texte pour la modifier.")
+    except Exception as e:
+        await status.edit_text(f"Erreur IA : {str(e)[:350]}")
 
-async def create_video(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    session = session_for(update.effective_user.id)
-    message = update.effective_message
-    if not session["images"]:
-        await message.reply_text("Envoie d'abord au moins une image.")
-        return
-    if not session["script"]:
-        await message.reply_text("Il manque la narration. Envoie /texte ou utilise le bouton de narration.")
-        return
-    status = await message.reply_text("⏳ Préparation de la voix, des sous-titres et du montage…")
-    work = Path(tempfile.mkdtemp(prefix="anime_revo_"))
+async def make_voice(text, output, voice):
     try:
-        audio = work / "voice.mp3"
-        output = work / "anime_revolution.mp4"
-        await generate_voice(session["script"], audio)
-        voice_duration = media_duration(audio)
-        total_duration = max(voice_duration, len(session["images"]) * 2.5)
-        per_image = total_duration / len(session["images"])
+        import edge_tts
+        selected = VOICE_FEMALE if voice == "female" else VOICE_MALE
+        await edge_tts.Communicate(text, selected).save(str(output))
+        if output.exists() and output.stat().st_size:
+            return
+    except Exception:
+        pass
+    try:
+        from gtts import gTTS
+        await asyncio.to_thread(lambda: gTTS(text=text, lang="fr").save(str(output)))
+        return
+    except Exception:
+        pass
+    wav = output.with_suffix(".wav")
+    proc = await asyncio.create_subprocess_exec("espeak-ng", "-v", "fr", "-s", "145", "-w", str(wav), text)
+    await proc.communicate()
+    if proc.returncode:
+        raise RuntimeError("Aucun moteur vocal n'a pu créer la narration.")
+    proc = await asyncio.create_subprocess_exec("ffmpeg","-y","-i",str(wav),"-codec:a","libmp3lame",str(output),stdout=asyncio.subprocess.DEVNULL,stderr=asyncio.subprocess.PIPE)
+    await proc.communicate()
+    wav.unlink(missing_ok=True)
+    if proc.returncode:
+        raise RuntimeError("Conversion audio impossible.")
+
+def duration(path):
+    out = run("ffprobe","-v","error","-show_entries","format=duration","-of","csv=p=0",str(path))
+    return float(out.stdout.decode().strip())
+
+async def create_video(update, context):
+    uid = update.effective_user.id
+    s = session(uid)
+    if uid in ACTIVE_JOBS:
+        await reply(update, "⏳ Une création est déjà en cours pour ton compte.")
+        return
+    if not s["photos"] and not s["videos"]:
+        await reply(update, "Envoie des photos ou une vidéo avant de créer.")
+        return
+    if not s["script"]:
+        await reply(update, "Il manque la narration. Utilise /texte ou 🤖 ANALYSE IA.")
+        return
+    ACTIVE_JOBS.add(uid)
+    status = await update.effective_message.reply_text("⏳ Création en cours… une seule tâche à la fois pour protéger les 2 Go de RAM.")
+    work = Path(tempfile.mkdtemp(prefix="animev3_"))
+    try:
+        voice = work / "voice.mp3"
+        await make_voice(s["script"], voice, s["voice"])
+        inputs = []
         clips = []
-        for index, source in enumerate(session["images"]):
-            clip = work / f"clip_{index:02d}.mp4"
-            frames = max(25, int(per_image * 25))
-            cmd = [
-                "ffmpeg", "-y", "-loop", "1", "-i", source, "-t", f"{per_image:.3f}",
-                "-vf",
-                "scale=1080:1920:force_original_aspect_ratio=increase,"
-                "crop=1080:1920,zoompan=z='min(zoom+0.0007,1.08)':"
-                f"d={frames}:s=1080x1920:fps=25,format=yuv420p",
-                "-an", "-c:v", "libx264", "-preset", "ultrafast",
-                "-pix_fmt", "yuv420p", str(clip)
-            ]
-            proc = await asyncio.create_subprocess_exec(
-                *cmd, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE
-            )
+        target_w, target_h = (1280,720) if s["quality"] == "720" else (1920,1080)
+        if not s["videos"]:
+            target_w, target_h = (720,1280) if s["quality"] == "720" else (1080,1920)
+        media = s["photos"] + s["videos"]
+        per = max(2.5, min(12.0, duration(voice) / max(1,len(media))))
+        for i, src in enumerate(media):
+            clip = work / f"part_{i:03d}.mp4"
+            if src.suffix.lower() in {".mp4",".mov",".mkv",".webm"}:
+                vf = f"scale={target_w}:{target_h}:force_original_aspect_ratio=decrease,pad={target_w}:{target_h}:(ow-iw)/2:(oh-ih)/2,setsar=1"
+                cmd = ["ffmpeg","-y","-i",str(src),"-t",str(per),"-vf",vf,"-an","-r","24","-c:v","libx264","-preset","ultrafast","-crf","30","-pix_fmt","yuv420p",str(clip)]
+            else:
+                frames = max(24,int(per*24))
+                vf = f"scale={target_w}:{target_h}:force_original_aspect_ratio=increase,crop={target_w}:{target_h},zoompan=z='min(zoom+0.0005,1.06)':d={frames}:s={target_w}x{target_h}:fps=24,format=yuv420p"
+                cmd = ["ffmpeg","-y","-loop","1","-i",str(src),"-t",str(per),"-vf",vf,"-an","-c:v","libx264","-preset","ultrafast","-crf","30","-pix_fmt","yuv420p",str(clip)]
+            proc = await asyncio.create_subprocess_exec(*cmd,stdout=asyncio.subprocess.DEVNULL,stderr=asyncio.subprocess.PIPE)
             _, err = await proc.communicate()
             if proc.returncode:
-                raise RuntimeError(err.decode(errors="ignore")[-700:])
+                raise RuntimeError(err.decode(errors="ignore")[-500:])
             clips.append(clip)
-        concat = work / "clips.txt"
-        concat.write_text("".join(f"file '{p.as_posix()}'\n" for p in clips), encoding="utf-8")
+            await status.edit_text(f"🎞️ Montage : {i+1}/{len(media)} éléments traités…")
+        concat = work / "list.txt"
+        concat.write_text("".join(f"file '{p.as_posix()}'\n" for p in clips))
         joined = work / "joined.mp4"
-        proc = await asyncio.create_subprocess_exec(
-            "ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(concat),
-            "-c", "copy", str(joined),
-            stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE
-        )
-        _, err = await proc.communicate()
-        if proc.returncode:
-            raise RuntimeError(err.decode(errors="ignore")[-700:])
-
-        subtitle = work / "captions.srt"
-        make_srt(session["script"], voice_duration, subtitle)
-        subtitle_filter = (
-            f"subtitles={subtitle.as_posix()}:"
-            "force_style='FontName=DejaVu Sans,FontSize=20,"
-            "PrimaryColour=&H00FFFFFF,OutlineColour=&H00101010,"
-            "BorderStyle=1,Outline=2,Shadow=1,Alignment=2,MarginV=100'"
-        )
-        final = [
-            "ffmpeg", "-y", "-i", str(joined), "-i", str(audio),
-            "-vf", subtitle_filter, "-c:v", "libx264", "-preset", "veryfast",
-            "-crf", "23", "-pix_fmt", "yuv420p",
-        ]
-        music = session.get("music")
-        if music and Path(music).exists():
-            final += [
-                "-stream_loop", "-1", "-i", music,
-                "-filter_complex",
-                "[1:a]volume=1.0[voice];[2:a]volume=0.13[music];"
-                "[voice][music]amix=inputs=2:duration=first:dropout_transition=2[a]",
-                "-map", "0:v:0", "-map", "[a]",
-            ]
+        p = await asyncio.create_subprocess_exec("ffmpeg","-y","-f","concat","-safe","0","-i",str(concat),"-c","copy",str(joined),stdout=asyncio.subprocess.DEVNULL,stderr=asyncio.subprocess.PIPE)
+        _, err = await p.communicate()
+        if p.returncode:
+            raise RuntimeError(err.decode(errors="ignore")[-500:])
+        output = work / "anime_revolution_v3.mp4"
+        args = ["ffmpeg","-y","-i",str(joined),"-i",str(voice)]
+        if s["music"] and Path(s["music"]).exists():
+            args += ["-i",str(s["music"])]
+            args += ["-filter_complex","[1:a]volume=1.0[v];[2:a]volume=0.12[m];[v][m]amix=inputs=2:duration=first[a]","-map","0:v","-map","[a]"]
         else:
-            final += ["-map", "0:v:0", "-map", "1:a:0"]
-        final += [
-            "-c:a", "aac", "-b:a", "160k", "-shortest",
-            "-movflags", "+faststart", str(output)
-        ]
-        proc = await asyncio.create_subprocess_exec(
-            *final, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE
-        )
-        _, err = await proc.communicate()
-        if proc.returncode:
-            raise RuntimeError(err.decode(errors="ignore")[-1000:])
-        await status.edit_text("📤 Envoi de ta vidéo…")
-        with output.open("rb") as video:
-            await message.reply_video(
-                video=video, caption="🎬 Anime Révolution AI — Version 2.0"
-            )
-        await status.delete()
-    except Exception as exc:
-        await status.edit_text(f"Le montage a échoué : {str(exc)[:700]}")
+            args += ["-map","0:v","-map","1:a"]
+        args += ["-shortest","-c:v","libx264","-preset","ultrafast","-crf","29","-c:a","aac","-b:a","96k","-movflags","+faststart",str(output)]
+        p = await asyncio.create_subprocess_exec(*args,stdout=asyncio.subprocess.DEVNULL,stderr=asyncio.subprocess.PIPE)
+        _, err = await p.communicate()
+        if p.returncode:
+            raise RuntimeError(err.decode(errors="ignore")[-600:])
+        final = s["folder"] / output.name
+        shutil.copy2(output, final)
+        with sqlite3.connect(DB) as con:
+            con.execute("INSERT INTO projects(user_id,title,output_path,status) VALUES(?,?,?,?)",(uid,output.name,str(final),"done"))
+        if final.stat().st_size > 49 * 1024 * 1024:
+            await status.edit_text("Vidéo créée, mais trop volumineuse pour l'envoi Telegram. Elle est enregistrée dans tes projets sur le serveur.")
+            return
+        await status.edit_text("✅ Vidéo terminée !")
+        with final.open("rb") as f:
+            await update.effective_message.reply_video(f, supports_streaming=True, caption="🎬 Anime Révolution AI V3")
+    except Exception as e:
+        await status.edit_text("❌ Échec du montage : " + str(e)[:700])
     finally:
         shutil.rmtree(work, ignore_errors=True)
+        ACTIVE_JOBS.discard(uid)
 
-async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    query = update.callback_query
-    await query.answer()
-    if query.data == "text":
-        context.user_data["awaiting_script"] = True
-        await query.message.reply_text("Envoie maintenant ta narration originale en français.")
-    elif query.data == "music":
-        await query.message.reply_text("🎵 Envoie un fichier audio (MP3, M4A, WAV ou OGG) comme musique de fond. Utilise un son que tu as le droit d'utiliser.")
-    elif query.data == "ai":
-        await ai_script(update, context)
-    elif query.data == "create":
-        await create_video(update, context)
-    elif query.data == "reset":
-        await reset_session(update, context, answer=False)
-        await query.message.reply_text("Session réinitialisée.", reply_markup=main_keyboard())
-    elif query.data == "help":
-        await query.message.reply_text(HELP, reply_markup=main_keyboard())
+async def edit_menu(update, context):
+    await reply(update, "✂️ Édition V3 : envoie une vidéo puis utilise /edit luminosite contraste saturation (exemple : /edit 0.05 1.1 1.0). La vidéo modifiée sera exportée en MP4.")
+
+async def edit_video(update, context):
+    s = session(update.effective_user.id)
+    videos = s["videos"]
+    if not videos:
+        await reply(update, "Envoie d'abord une vidéo MP4/MOV.")
+        return
+    try:
+        b, c, sat = [float(x) for x in context.args[:3]]
+        if not (-0.5 <= b <= 0.5 and 0.5 <= c <= 2 and 0 <= sat <= 2):
+            raise ValueError()
+    except Exception:
+        await reply(update, "Utilisation : /edit luminosite contraste saturation\nExemple : /edit 0.05 1.1 1.0")
+        return
+    src = videos[-1]
+    out = s["folder"] / "video_modifiee.mp4"
+    status = await update.effective_message.reply_text("✂️ Modification en cours…")
+    p = await asyncio.create_subprocess_exec("ffmpeg","-y","-i",str(src),"-vf",f"eq=brightness={b}:contrast={c}:saturation={sat}","-c:v","libx264","-preset","ultrafast","-crf","29","-c:a","copy",str(out),stdout=asyncio.subprocess.DEVNULL,stderr=asyncio.subprocess.PIPE)
+    _, err = await p.communicate()
+    if p.returncode:
+        await status.edit_text("Erreur montage : "+err.decode(errors="ignore")[-500:])
+        return
+    await status.edit_text("✅ Vidéo modifiée.")
+    if out.stat().st_size < 49*1024*1024:
+        with out.open("rb") as f:
+            await update.effective_message.reply_video(f)
+
+async def projects(update, context):
+    with sqlite3.connect(DB) as con:
+        rows = con.execute("SELECT id,title,status FROM projects WHERE user_id=? ORDER BY id DESC LIMIT 10",(update.effective_user.id,)).fetchall()
+    await reply(update, "📁 Tes derniers projets :\n" + ("\n".join(f"#{r[0]} — {r[1]} ({r[2]})" for r in rows) if rows else "Aucun projet terminé."))
+
+async def reset(update, context):
+    uid = update.effective_user.id
+    if uid in ACTIVE_JOBS:
+        await reply(update, "Une création est en cours : attends sa fin avant de réinitialiser.")
+        return
+    old = SESSIONS.pop(uid, None)
+    if old:
+        for p in old["photos"] + old["videos"]:
+            Path(p).unlink(missing_ok=True)
+        if old["music"]:
+            Path(old["music"]).unlink(missing_ok=True)
+    await reply(update, "♻️ Session réinitialisée. Les exports enregistrés ne sont pas supprimés.")
+
+async def version(update, context):
+    await reply(update, "Anime Révolution AI V3.0.0\nMontage léger, import photo/vidéo, projets SQLite, édition FFmpeg.\nLes mises à jour du code se font par le mécanisme de déploiement Git/KELVHOST, pas par remplacement risqué du processus en cours.")
+
+async def post_init(app):
+    db_init()
+    for cmd, desc in [("start","Ouvrir le menu"),("aide","Afficher l'aide"),("texte","Ajouter une narration"),("ia","Analyser les images"),("creer","Créer une vidéo"),("edit","Modifier une vidéo"),("qualite","Changer la qualité"),("voix","Changer la voix"),("musique","Ajouter une musique"),("medias","Voir les médias"),("projets","Voir les projets"),("reset","Réinitialiser"),("version","Afficher la version")]:
+        await app.bot.set_my_commands([]) if False else asyncio.sleep(0)
+    await app.bot.set_my_commands([])
 
 def main():
     if not TOKEN:
-        raise RuntimeError("La variable TELEGRAM_BOT_TOKEN est absente.")
-    app = Application.builder().token(TOKEN).build()
+        raise SystemExit("TELEGRAM_BOT_TOKEN manquant dans les variables d'environnement.")
+    for binary in ("ffmpeg","ffprobe"):
+        if shutil.which(binary) is None:
+            raise SystemExit(f"{binary} introuvable : installe FFmpeg sur l'hébergement.")
+    app = Application.builder().token(TOKEN).post_init(post_init).build()
     app.add_handler(CommandHandler("start", start))
-    app.add_handler(CommandHandler("aide", help_command))
-    app.add_handler(CommandHandler("reset", reset))
-    app.add_handler(CommandHandler("texte", set_text))
+    app.add_handler(CommandHandler("aide", help_cmd))
+    app.add_handler(CommandHandler("texte", set_script))
     app.add_handler(CommandHandler("ia", ai_script))
-    app.add_handler(CommandHandler("musique", lambda u, c: u.effective_message.reply_text(
-        "Envoie un fichier audio pour l'utiliser comme musique de fond."
-    )))
     app.add_handler(CommandHandler("creer", create_video))
-    app.add_handler(CallbackQueryHandler(callback_handler))
+    app.add_handler(CommandHandler("edit", edit_video))
+    app.add_handler(CommandHandler("qualite", quality_menu))
+    app.add_handler(CommandHandler("voix", voice_menu))
+    app.add_handler(CommandHandler("musique", music_menu))
+    app.add_handler(CommandHandler("medias", media_count))
+    app.add_handler(CommandHandler("projets", projects))
+    app.add_handler(CommandHandler("reset", reset))
+    app.add_handler(CommandHandler("version", version))
     app.add_handler(MessageHandler(filters.PHOTO, receive_photo))
-    app.add_handler(MessageHandler(filters.AUDIO | filters.VOICE, receive_music))
+    app.add_handler(MessageHandler(filters.VIDEO | filters.Document.VIDEO, receive_video))
+    app.add_handler(MessageHandler(filters.AUDIO | filters.VOICE, receive_audio))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, receive_text))
-    app.run_polling()
+    print("Anime Révolution AI V3 démarré.")
+    app.run_polling(drop_pending_updates=True)
 
 if __name__ == "__main__":
     main()
