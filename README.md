@@ -1,79 +1,81 @@
-# Anime Révolution AI — V3.1.0
+# Anime Révolution AI — V3.2.0
 
-Bot Telegram de création et de modification vidéo, conçu pour un petit hébergement (2 Go RAM).
+Bot Telegram de narration manga/anime, création et modification vidéo, adapté avec prudence à un petit serveur (2 Go RAM).
 
-## Fonctions présentes dans cette version
+## Parcours principal : images vers vidéo racontée
+
+1. Envoie jusqu'à 30 images dans l'ordre de lecture.
+2. Après 5 secondes sans nouvelle image, le bot lance automatiquement l'analyse Gemini de la séquence complète.
+3. Le bot prépare une narration originale en français et l'affiche pour vérification.
+4. Choisis **CRÉER LA VIDÉO** ou **MODIFIER LA NARRATION**.
+5. Le bot génère une vidéo MP4 verticale avec mouvement léger des images, narration vocale, musique facultative et sous-titres français incrustés en bas de l'image.
+6. La vidéo terminée est renvoyée dans Telegram.
+
+Tu peux aussi lancer `/ia` manuellement. L'analyse IA nécessite une clé `GEMINI_API_KEY`. Sans cette clé, le bot ne peut pas comprendre ni résumer automatiquement les images.
+
+## Fonctions disponibles
+
 - Menu Telegram permanent.
-- Importation de photos (jusqu'à 30 par projet, configurable) et de vidéos MP4/MOV/MKV/WebM.
-- Analyse de photos avec Gemini (clé facultative).
-- Narration française et choix de voix masculine/féminine (selon disponibilité des moteurs vocaux).
-- Musique de fond.
-- Montage photo/vidéo en MP4, export 720p par défaut et 1080p sélectionnable.
-- Création d’un chapitre manga PDF : jusqu’à 30 images, couverture avec titre, une image par page, numérotation et envoi du PDF dans Telegram.
-- Modification d'une vidéo : luminosité, contraste et saturation via /edit.
+- Importation jusqu'à 30 photos par projet.
+- Importation de vidéos MP4/MOV/MKV/WebM et de fichiers audio.
+- Analyse des images envoyées dans leur ordre avec Gemini (clé API requise).
+- Narration française modifiable.
+- Choix de voix masculine ou féminine selon les moteurs vocaux disponibles.
+- Création de vidéo MP4 avec narration et sous-titres incrustés en bas.
+- Musique de fond facultative, mixée moins fort que la narration.
+- Montage photo avec mouvement léger, transitions par assemblage et export vertical 720p par défaut.
+- Export 1080p sélectionnable, mais déconseillé sur un serveur de 2 Go.
+- Studio de modification vidéo : luminosité, contraste, saturation, ralenti, accélération, rotation, format vertical, suppression du son et découpage.
+- Création d'un chapitre manga PDF : jusqu'à 30 images, couverture, une image par page, numérotation.
 - Historique des exports avec SQLite.
-- Une seule tâche de montage simultanée par utilisateur.
-- Stockage des projets dans DATA_DIR.
+- Une seule tâche lourde à la fois par utilisateur.
+- Données conservées dans `DATA_DIR`.
 
-## Limites prudentes pour KELVHOST 2 Go
-Le montage utilise FFmpeg en preset ultrafast et une seule tâche simultanée. 720p est recommandé. La limite de 30 photos est configurable et ne garantit pas qu'un projet très lourd réussira : la taille des vidéos source et la durée influencent fortement la RAM, le CPU et le disque. Les vidéos longues ou volumineuses doivent être réduites avant importation.
+## Commandes
+
+`/start`, `/aide`, `/texte`, `/ia`, `/creer`, `/edit`, `/pdf`, `/qualite`, `/voix`, `/musique`, `/medias`, `/projets`, `/reset`, `/version`.
 
 ## Variables d'environnement
-- TELEGRAM_BOT_TOKEN : obligatoire.
-- GEMINI_API_KEY : facultative, pour /ia.
-- GEMINI_MODEL : facultative, défaut gemini-2.5-flash.
-- DATA_DIR : dossier persistant, défaut ./data.
-- MAX_PHOTOS : défaut 30.
-- MAX_MEDIA_MB : défaut 45.
-- DEFAULT_QUALITY : 720 ou 1080, défaut 720.
-- TTS_VOICE_MALE : défaut fr-FR-HenriNeural.
-- TTS_VOICE_FEMALE : défaut fr-FR-DeniseNeural.
 
-Ne mets jamais de token ni de clé dans GitHub. Configure-les dans les variables secrètes de KELVHOST.
+- `TELEGRAM_BOT_TOKEN` : obligatoire.
+- `GEMINI_API_KEY` : nécessaire à l'analyse et au résumé automatiques des images.
+- `GEMINI_MODEL` : facultative, défaut `gemini-2.5-flash`.
+- `DATA_DIR` : dossier de stockage persistant.
+- `MAX_PHOTOS` : défaut 30.
+- `MAX_MEDIA_MB` : défaut 45.
+- `AUTO_ANALYSIS_DELAY` : délai d'attente après la dernière image, défaut 5 secondes.
+- `DEFAULT_QUALITY` : 720 recommandé.
+- `TTS_VOICE_MALE` : défaut `fr-FR-HenriNeural`.
+- `TTS_VOICE_FEMALE` : défaut `fr-FR-DeniseNeural`.
 
-## Dépendances système
-Python 3.11, FFmpeg et FFprobe. eSpeak NG est recommandé comme solution vocale de secours.
+Ne mets jamais de token Telegram ni de clé Gemini dans GitHub. Configure-les uniquement dans les variables secrètes de KELVHOST. Si un token a déjà été partagé publiquement ou dans une conversation, révoque-le via BotFather et remplace-le.
+
+## Dépendances
+
+Python 3.11, FFmpeg avec le filtre subtitles/libass, FFprobe, polices DejaVu et eSpeak NG en secours. Le Dockerfile installe FFmpeg, eSpeak NG et les polices DejaVu.
 
 ## Installation
+
 ```bash
 pip install -r requirements.txt
 python bot.py
 ```
 
-## Commandes
-/start, /aide, /texte, /ia, /creer, /edit, /pdf, /qualite, /voix, /musique, /medias, /projets, /reset, /version.
+## Limites connues et hébergement KELVHOST
 
-Pour créer un chapitre manga PDF :
-1. Envoie les pages sous forme d’images, dans l’ordre de lecture (maximum 30).
-2. Lance `/pdf` ou appuie sur « 📖 CRÉER MANGA PDF ».
-3. Envoie le titre demandé. Le bot crée une couverture, place une image par page A4, numérote les pages et renvoie le PDF dans Telegram.
+- Le serveur indiqué dispose de 2 Go RAM et 5 à 10 Go de disque. 720p, une seule création à la fois et des vidéos sources courtes sont recommandés.
+- 30 images est une limite logicielle, pas une garantie que toute séquence très lourde sera traitée rapidement.
+- L'analyse Gemini envoie la séquence d'images au service Google : une clé API et une connexion Internet sortante sont nécessaires. Des quotas ou coûts peuvent s'appliquer selon le compte Google.
+- La disponibilité des voix en ligne dépend de l'accès réseau. Les moteurs de secours peuvent produire une voix de qualité différente.
+- Cette version n'a pas encore été exécutée sur le serveur KELVHOST. Il faut encore vérifier les filtres FFmpeg/libass, les dépendances, les permissions de stockage et la génération vocale sur cet hébergement.
+- La publication directe sur Facebook, YouTube, TikTok et Instagram n'est pas activée. Elle exige des API, autorisations et connexions de comptes distinctes.
 
-Cette fonction assemble les images fournies ; elle ne génère pas automatiquement de nouvelles planches ou bulles. Utilise uniquement des images originales ou autorisées.
+## Mises à jour du bot sans remplacer les fichiers à la main
 
-Pour créer un chapitre manga PDF :
-1. Envoie les pages sous forme d’images, dans l’ordre de lecture (maximum 30).
-2. Lance `/pdf` ou appuie sur « 📖 CRÉER MANGA PDF ».
-3. Envoie le titre demandé. Le bot crée une couverture, place une image par page A4, numérote les pages et renvoie le PDF dans Telegram.
+Le code ne peut pas remplacer de manière fiable le processus qui l'exécute. Pour mettre à jour sans renvoyer un ZIP à chaque fois, il faut configurer une seule fois le déploiement GitHub dans le panneau KELVHOST : dépôt `y6484/Anime-Revolution-AI`, branche `main`, récupération des changements au redémarrage si l'option est disponible. Garder les variables secrètes dans le panneau et le dossier `DATA_DIR` sur un stockage persistant.
 
-Cette fonction assemble les images fournies ; elle ne génère pas automatiquement de nouvelles planches ou bulles. Utilise uniquement des images originales ou autorisées.
+Après cette configuration initiale, les changements poussés sur GitHub peuvent être récupérés au prochain redémarrage du serveur. Cette synchronisation n'est pas activée automatiquement par le code seul : les options exactes dépendent du panneau et de son système de démarrage.
 
-Pour /edit, envoie d'abord une vidéo puis :
-```
-/edit 0.05 1.1 1.0
-```
-Ordre des valeurs : luminosité (-0.5 à 0.5), contraste (0.5 à 2), saturation (0 à 2).
+## Sécurité des contenus
 
-## Mises à jour sans remplacer manuellement les fichiers
-Le bot ne peut pas remplacer de façon fiable le code qui exécute son propre processus. La solution recommandée est l'auto-déploiement du panneau KELVHOST depuis GitHub :
-1. Configurer le dépôt GitHub comme source du serveur, branche main.
-2. Activer l'option de synchronisation/auto-update du panneau si elle existe (dans certains panneaux basés sur Pterodactyl, variables possibles : AUTO_UPDATE=1 et GIT_ADDRESS ; les noms exacts dépendent de l'egg).
-3. Conserver TELEGRAM_BOT_TOKEN et GEMINI_API_KEY dans les variables du panneau, jamais dans le dépôt.
-4. Pour une mise à jour, pousser les changements sur main puis redémarrer le serveur depuis le panneau. Si le panneau récupère le dépôt au démarrage, il télécharge la nouvelle version sans remplacement manuel de ZIP.
-5. Vérifier dans les paramètres KELVHOST la persistance du dossier DATA_DIR. Ne jamais placer les données utilisateurs dans un dossier temporaire.
-
-L'activation initiale de l'auto-update peut nécessiter une configuration du panneau. Elle ne peut pas être activée à distance par le code du bot seul.
-
-## Important
-- Cette version n'a pas encore été exécutée sur KELVHOST : FFmpeg, ReportLab, mémoire disponible, accès Telegram et moteur vocal doivent être validés sur le serveur.
-- La publication directe sur Facebook, YouTube, TikTok et Instagram n'est pas incluse : chaque plateforme exige ses propres API, autorisations et configuration.
-- Utilise uniquement les images, vidéos et musiques que tu as le droit d'utiliser.
+Utilise uniquement des images, vidéos et musiques que tu as le droit d'utiliser.
