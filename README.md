@@ -9,6 +9,7 @@ Bot Telegram de création et de modification vidéo, conçu pour un petit héber
 - Narration française et choix de voix masculine/féminine (selon disponibilité des moteurs vocaux).
 - Musique de fond.
 - Montage photo/vidéo en MP4, export 720p par défaut et 1080p sélectionnable.
+- Création d’un chapitre manga PDF : jusqu’à 30 images, couverture avec titre, une image par page, numérotation et envoi du PDF dans Telegram.
 - Modification d'une vidéo : luminosité, contraste et saturation via /edit.
 - Historique des exports avec SQLite.
 - Une seule tâche de montage simultanée par utilisateur.
@@ -59,6 +60,6 @@ Le bot ne peut pas remplacer de façon fiable le code qui exécute son propre pr
 L'activation initiale de l'auto-update peut nécessiter une configuration du panneau. Elle ne peut pas être activée à distance par le code du bot seul.
 
 ## Important
-- Cette version n'a pas encore été exécutée sur KELVHOST : FFmpeg, mémoire disponible, accès Telegram et moteur vocal doivent être validés sur le serveur.
+- Cette version n'a pas encore été exécutée sur KELVHOST : FFmpeg, ReportLab, mémoire disponible, accès Telegram et moteur vocal doivent être validés sur le serveur.
 - La publication directe sur Facebook, YouTube, TikTok et Instagram n'est pas incluse : chaque plateforme exige ses propres API, autorisations et configuration.
 - Utilise uniquement les images, vidéos et musiques que tu as le droit d'utiliser.
