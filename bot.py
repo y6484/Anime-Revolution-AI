@@ -12,7 +12,7 @@ from pathlib import Path
 
 import edge_tts
 from gtts import gTTS
-from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardMarkup, Update
 from telegram.ext import (
     Application, CallbackQueryHandler, CommandHandler, ContextTypes,
     MessageHandler, filters,
@@ -37,14 +37,18 @@ HELP = (
 )
 
 def main_keyboard():
-    return InlineKeyboardMarkup([
-        [InlineKeyboardButton("🤖 Analyser mes images (IA)", callback_data="ai"),
-         InlineKeyboardButton("✍️ Ajouter ma narration", callback_data="text")],
-        [InlineKeyboardButton("🎵 Ajouter une musique", callback_data="music"),
-         InlineKeyboardButton("🎬 Créer la vidéo", callback_data="create")],
-        [InlineKeyboardButton("♻️ Réinitialiser", callback_data="reset"),
-         InlineKeyboardButton("ℹ️ Aide", callback_data="help")],
-    ])
+    # Clavier Telegram permanent : les boutons restent visibles sous la zone de saisie.
+    return ReplyKeyboardMarkup(
+        [
+            ["🤖 ANALYSE IA", "✍️ NARRATION"],
+            ["🎵 MUSIQUE", "🎬 CRÉER VIDÉO"],
+            ["📸 MES IMAGES", "♻️ RÉINITIALISER"],
+            ["❓ AIDE"],
+        ],
+        resize_keyboard=True,
+        is_persistent=True,
+        input_field_placeholder="Choisis une action…",
+    )
 
 def session_for(user_id):
     return SESSIONS.setdefault(user_id, {"images": [], "script": "", "music": None})
@@ -175,10 +179,31 @@ async def ask_gemini_for_script(image_paths):
         raise RuntimeError(f"Analyse IA impossible : {str(exc)[:250]}") from exc
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text(HELP, reply_markup=main_keyboard())
+    await update.effective_message.reply_text(HELP, reply_markup=main_keyboard())
 
 async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await start(update, context)
+
+async def ask_for_script(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    context.user_data["awaiting_script"] = True
+    await update.effective_message.reply_text(
+        "✍️ Envoie maintenant ta narration originale en français dans un seul message.",
+        reply_markup=main_keyboard(),
+    )
+
+async def ask_for_music(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await update.effective_message.reply_text(
+        "🎵 Envoie un fichier audio (MP3, M4A, WAV ou OGG) comme musique de fond. "
+        "Utilise uniquement un son que tu as le droit d'utiliser.",
+        reply_markup=main_keyboard(),
+    )
+
+async def show_images(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    images = session_for(update.effective_user.id)["images"]
+    await update.effective_message.reply_text(
+        f"📸 Tu as envoyé {len(images)}/{MAX_IMAGES} images.",
+        reply_markup=main_keyboard(),
+    )
 
 async def reset_session(update: Update, context: ContextTypes.DEFAULT_TYPE, answer=True):
     user_id = update.effective_user.id
@@ -208,14 +233,31 @@ async def set_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text("Envoie ta narration originale en français dans un seul message.")
 
 async def receive_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    text = update.message.text.strip()
+
+    # Si le bot attend une narration, le message est traité comme du texte libre.
     if context.user_data.get("awaiting_script"):
-        text = update.message.text.strip()
         if len(text) > MAX_SCRIPT_CHARS:
             await update.message.reply_text("Narration trop longue : limite de 12 000 caractères.")
             return
         session_for(update.effective_user.id)["script"] = text
         context.user_data["awaiting_script"] = False
         await update.message.reply_text("✅ Narration enregistrée !", reply_markup=main_keyboard())
+        return
+
+    # Les boutons du clavier permanent sont reçus comme des messages texte.
+    actions = {
+        "🤖 ANALYSE IA": ai_script,
+        "✍️ NARRATION": ask_for_script,
+        "🎵 MUSIQUE": ask_for_music,
+        "🎬 CRÉER VIDÉO": create_video,
+        "📸 MES IMAGES": show_images,
+        "♻️ RÉINITIALISER": reset,
+        "❓ AIDE": help_command,
+    }
+    action = actions.get(text)
+    if action:
+        await action(update, context)
 
 async def receive_photo(update: Update, context: ContextTypes.DEFAULT_TYPE):
     session = session_for(update.effective_user.id)
