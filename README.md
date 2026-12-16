@@ -41,7 +41,14 @@ python bot.py
 ```
 
 ## Commandes
-/start, /aide, /texte, /ia, /creer, /edit, /qualite, /voix, /musique, /medias, /projets, /reset, /version.
+/start, /aide, /texte, /ia, /creer, /edit, /pdf, /qualite, /voix, /musique, /medias, /projets, /reset, /version.
+
+Pour créer un chapitre manga PDF :
+1. Envoie les pages sous forme d’images, dans l’ordre de lecture (maximum 30).
+2. Lance `/pdf` ou appuie sur « 📖 CRÉER MANGA PDF ».
+3. Envoie le titre demandé. Le bot crée une couverture, place une image par page A4, numérote les pages et renvoie le PDF dans Telegram.
+
+Cette fonction assemble les images fournies ; elle ne génère pas automatiquement de nouvelles planches ou bulles. Utilise uniquement des images originales ou autorisées.
 
 Pour /edit, envoie d'abord une vidéo puis :
 ```
