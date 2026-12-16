@@ -426,7 +426,7 @@ def main():
     app.add_handler(CommandHandler("texte", set_script))
     app.add_handler(CommandHandler("ia", ai_script))
     app.add_handler(CommandHandler("creer", create_video))
-    app.add_handler(CommandHandler("edit", edit_video))
+    app.add_handler(CommandHandler("edit", edit_menu))
     app.add_handler(CommandHandler("qualite", quality_menu))
     app.add_handler(CommandHandler("voix", voice_menu))
     app.add_handler(CommandHandler("musique", music_menu))
