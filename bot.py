@@ -375,6 +375,45 @@ async def video_command(update, context):
     await ai_script(update, context, create_after=True)
 
 
+async def dashboard_action(update, context):
+    query = update.callback_query
+    await query.answer()
+    action = query.data
+    if action == "dash_home":
+        await query.message.reply_text("🌐 ANIME RÉVOLUTION AI — DASHBOARD", reply_markup=KEYBOARD)
+        return
+    if action == "dash_overview":
+        s = session(update.effective_user.id)
+        await query.message.reply_text(
+            f"🧊 OVERVIEW\\nPhotos : {len(s['photos'])}/{MAX_PHOTOS}\\nVidéos : {len(s['videos'])}\\nMusique : {'oui' if s['music'] else 'non'}\\nQualité : {s['quality']}p\\nVoix : {'masculine' if s['voice']=='male' else 'féminine'}",
+            reply_markup=KEYBOARD
+        )
+        return
+    inactive = {
+        "dash_vip": "💎 VIP CLUB", "dash_reward": "🎁 DAILY REWARD",
+        "dash_games": "🎮 GAMES", "dash_wallet": "👛 MY WALLET",
+        "dash_credits": "💳 BUY CREDITS", "dash_redeem": "🏷️ REDEEM",
+        "dash_referrals": "🎁 REFERRALS"
+    }
+    if action in inactive:
+        await query.message.reply_text(
+            inactive[action] + "\\nCette section n’est pas activée : aucune fonction de paiement, crédit ou récompense n’est simulée.",
+            reply_markup=KEYBOARD
+        )
+        return
+    routes = {
+        "dash_create": video_command, "dash_video": video_command,
+        "dash_ai": ai_script, "dash_script": set_script,
+        "dash_voice": voice_menu, "dash_music": music_menu,
+        "dash_media": media_count, "dash_edit": edit_menu,
+        "dash_pdf": create_manga_pdf, "dash_quality": quality_menu,
+        "dash_projects": projects, "dash_reset": reset,
+        "dash_version": version, "dash_help": help_cmd
+    }
+    fn = routes.get(action)
+    if fn:
+        await fn(update, context)
+
 async def on_video_choice(update, context):
     query = update.callback_query
     await query.answer()
