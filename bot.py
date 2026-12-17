@@ -529,7 +529,9 @@ async def create_video(update, context):
         # Export vertical dans tous les cas, même avec des vidéos sources.
         target_w, target_h = (720,1280) if s["quality"] == "720" else (1080,1920)
         media = s["photos"] + s["videos"]
-        per = max(2.5, min(12.0, duration(voice) / max(1,len(media))))
+        # La durée de chaque case suit la durée de la narration répartie entre les médias.
+        # On garde la narration entière : environ 2,3 s par case avec 30 images / 70 s de voix.
+        per = max(1.5, min(12.0, duration(voice) / max(1, len(media))))
         for i, src in enumerate(media):
             stage = f"encodage du média {i+1}/{len(media)}"
             clip = work / f"part_{i:03d}.mp4"
@@ -537,23 +539,21 @@ async def create_video(update, context):
                 vf = f"scale={target_w}:{target_h}:force_original_aspect_ratio=increase,crop={target_w}:{target_h},setsar=1"
                 cmd = ["ffmpeg","-y","-threads","1","-filter_threads","1","-i",str(src),"-t",str(per),"-vf",vf,"-an","-r","30","-c:v","libx264","-preset","ultrafast","-crf","30","-pix_fmt","yuv420p",str(clip)]
             else:
-                # Ken-Burns plus marqué : gros plans lisibles et déplacements doux.
-                # Alternance rapproché, recul et panoramique pour mieux suivre les cases.
-                mode = i % 3
-                if mode == 0:
-                    zoom_expr = "min(zoom+0.0018,1.28)"
-                    pan_x = "iw/2-(iw/zoom/2)+sin(on/90)*iw*0.035"
-                    pan_y = "ih/2-(ih/zoom/2)+cos(on/110)*ih*0.025"
-                elif mode == 1:
-                    zoom_expr = "if(eq(on,1),1.25,max(1.0,zoom-0.0016))"
-                    pan_x = "iw/2-(iw/zoom/2)+sin(on/100)*iw*0.025"
-                    pan_y = "ih/2-(ih/zoom/2)+cos(on/120)*ih*0.018"
-                else:
-                    zoom_expr = "min(zoom+0.0012,1.18)"
-                    pan_x = "iw/2-(iw/zoom/2)+sin(on/70)*iw*0.045"
-                    pan_y = "ih/2-(ih/zoom/2)+cos(on/95)*ih*0.03"
-                vf = f"scale={target_w}:{target_h}:force_original_aspect_ratio=increase,crop={target_w}:{target_h},zoompan=z='{zoom_expr}':x='{pan_x}':y='{pan_y}':d=1:s={target_w}x{target_h}:fps=30,setsar=1,format=yuv420p"
-                cmd = ["ffmpeg","-y","-threads","1","-filter_threads","1","-loop","1","-framerate","30","-i",str(src),"-t",str(per),"-vf",vf,"-an","-r","30","-c:v","libx264","-preset","ultrafast","-crf","30","-pix_fmt","yuv420p",str(clip)]
+                # Effet demandé : cover vertical, source préparée en x2,
+                # zoom avant linéaire 100 % -> 112 %, centré, sans panoramique.
+                frames = max(2, round(per * 30))
+                zoom_expr = f"1+0.12*min(on/{frames - 1},1)"
+                vf = (
+                    f"scale={target_w * 2}:{target_h * 2}:"
+                    f"force_original_aspect_ratio=increase:flags=lanczos,"
+                    f"crop={target_w * 2}:{target_h * 2},setsar=1,"
+                    f"zoompan=z='{zoom_expr}':"
+                    f"x='iw/2-(iw/zoom/2)':"
+                    f"y='ih/2-(ih/zoom/2)':"
+                    f"d=1:s={target_w}x{target_h}:fps=30,"
+                    f"setsar=1,format=yuv420p"
+                )
+                cmd = ["ffmpeg","-y","-threads","1","-filter_threads","1","-loop","1","-framerate","30","-i",str(src),"-vf",vf,"-frames:v",str(frames),"-an","-r","30","-c:v","libx264","-preset","ultrafast","-crf","30","-pix_fmt","yuv420p",str(clip)]
             proc = await asyncio.create_subprocess_exec(*cmd,stdout=asyncio.subprocess.DEVNULL,stderr=asyncio.subprocess.PIPE)
             _, err = await proc.communicate()
             if proc.returncode:
