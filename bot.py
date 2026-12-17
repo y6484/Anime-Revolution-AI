@@ -300,7 +300,7 @@ async def ai_script(update, context, automatic=False, create_after=False):
         await reply(update, "La fonction IA nécessite GEMINI_API_KEY dans les variables secrètes de l'hébergeur.")
         return
     status = await update.effective_message.reply_text("🤖 Analyse IA en cours…")
-    parts = [{"text": "Observe ces images et rédige une narration originale en français de 120 à 180 mots. Ne suppose pas les événements invisibles. Si tu n'identifies pas un personnage, reste prudent. N'imite aucun dialogue protégé."}]
+    parts = [{"text": "Tu es scénariste d’une chaîne YouTube spécialisée dans les résumés d’anime et de manga. Les images sont des cases/scènes successives dans leur ordre d’envoi. Ta mission est de RACONTER L’HISTOIRE, pas de décrire les images.\n\nRÈGLES STRICTES :\n- Écris un vrai récit de résumé en français naturel, vivant et fluide, à la troisième personne, comme une narration de vidéo YouTube.\n- Explique les événements qui font avancer l’histoire : situation, objectif, conflit, décision, combat ou retournement visible, puis conséquence.\n- Ne dis jamais « on voit », « sur cette image », « le personnage porte », « il y a », et ne décris ni couleurs, vêtements, cadrages, expressions ou décors sauf si cela change réellement l’histoire.\n- Ne raconte pas chaque case une par une. Regroupe les images en quelques séquences cohérentes et garde seulement les moments importants.\n- Lis le texte présent dans les bulles pour comprendre le contexte, mais ne le recopie pas et n’invente pas de dialogue.\n- N’invente aucun nom, pouvoir, événement, motivation ou lien entre personnages qui n’est pas soutenu par les images. Si un élément manque, formule prudemment sans combler les trous.\n- Commence directement par une accroche narrative, puis raconte avec des transitions. Termine sur la conséquence ou le suspense réellement établi.\n- Produis environ 110 à 150 mots, uniquement le texte de narration, sans titre, liste, commentaire ni description visuelle."}]
     for index, path in enumerate(images[:MAX_PHOTOS], 1):
         raw = await asyncio.to_thread(path.read_bytes)
         parts.append({"text": f"Image {index}, dans l'ordre d'envoi :" })
@@ -335,14 +335,14 @@ def make_srt(script, total_seconds, output):
     sentences = [x.strip() for x in re.split(r'(?<=[.!?…])\s+', script) if x.strip()]
     chunks = []
     for sentence in sentences:
-        wrapped = textwrap.wrap(sentence, width=34, break_long_words=False, break_on_hyphens=False)
+        wrapped = textwrap.wrap(sentence, width=27, break_long_words=False, break_on_hyphens=False)
         if not wrapped:
             wrapped = [sentence]
         for pos in range(0, len(wrapped), 2):
             chunks.append("\n".join(wrapped[pos:pos+2]))
     if not chunks:
         chunks = [script.strip()[:68]]
-    weights = [max(1, len(x.replace("\n", " "))) for x in chunks]
+    weights = [max(1, len(x.replace("\n", " ").split())) for x in chunks]
     total_weight = sum(weights)
     cursor = 0.0
     rows = []
@@ -531,7 +531,21 @@ async def create_video(update, context):
                 cmd = ["ffmpeg","-y","-threads","1","-filter_threads","1","-i",str(src),"-t",str(per),"-vf",vf,"-an","-r","24","-c:v","libx264","-preset","ultrafast","-crf","30","-pix_fmt","yuv420p",str(clip)]
             else:
                 # Gentle Ken-Burns motion: slow zoom plus slight pan, with one FFmpeg thread for 2-GB hosts.
-                vf = f"scale={target_w}:{target_h}:force_original_aspect_ratio=increase,crop={target_w}:{target_h},zoompan=z='min(zoom+0.00035,1.045)':x='iw/2-(iw/zoom/2)+sin(on/90)*iw*0.012':y='ih/2-(ih/zoom/2)+cos(on/110)*ih*0.010':d=1:s={target_w}x{target_h}:fps=24,setsar=1,format=yuv420p"
+                # Alternate close push-in, pull-back and gentle lateral movement per image.
+                mode = i % 3
+                if mode == 0:
+                    zoom_expr = "min(zoom+0.0008,1.12)"
+                    pan_x = "iw/2-(iw/zoom/2)+sin(on/75)*iw*0.018"
+                    pan_y = "ih/2-(ih/zoom/2)+cos(on/95)*ih*0.014"
+                elif mode == 1:
+                    zoom_expr = "if(eq(on,1),1.12,max(1.0,zoom-0.0008))"
+                    pan_x = "iw/2-(iw/zoom/2)+sin(on/85)*iw*0.012"
+                    pan_y = "ih/2-(ih/zoom/2)"
+                else:
+                    zoom_expr = "min(zoom+0.00045,1.07)"
+                    pan_x = "iw/2-(iw/zoom/2)+sin(on/65)*iw*0.022"
+                    pan_y = "ih/2-(ih/zoom/2)+cos(on/80)*ih*0.018"
+                vf = f"scale={target_w}:{target_h}:force_original_aspect_ratio=increase,crop={target_w}:{target_h},zoompan=z='{zoom_expr}':x='{pan_x}':y='{pan_y}':d=1:s={target_w}x{target_h}:fps=24,setsar=1,format=yuv420p"
                 cmd = ["ffmpeg","-y","-threads","1","-filter_threads","1","-loop","1","-framerate","24","-i",str(src),"-t",str(per),"-vf",vf,"-an","-r","24","-c:v","libx264","-preset","ultrafast","-crf","30","-pix_fmt","yuv420p",str(clip)]
             proc = await asyncio.create_subprocess_exec(*cmd,stdout=asyncio.subprocess.DEVNULL,stderr=asyncio.subprocess.PIPE)
             _, err = await proc.communicate()
@@ -558,7 +572,7 @@ async def create_video(update, context):
             args += ["-filter_complex","[1:a]volume=1.0[v];[2:a]volume=0.12[m];[v][m]amix=inputs=2:duration=first[a]","-map","0:v","-map","[a]"]
         else:
             args += ["-map","0:v","-map","1:a"]
-        args += ["-vf", subtitle_filter + ":force_style='FontName=DejaVu Sans,FontSize=23,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,BorderStyle=3,BackColour=&H99000000,Outline=1,Shadow=0,Alignment=2,MarginV=90'","-shortest","-c:v","libx264","-preset","ultrafast","-crf","29","-pix_fmt","yuv420p","-c:a","aac","-b:a","96k","-movflags","+faststart",str(output)]
+        args += ["-vf", subtitle_filter + ":force_style='FontName=DejaVu Sans,FontSize=29,Bold=1,PrimaryColour=&H00FFFFFF,OutlineColour=&H00101018,BorderStyle=1,BackColour=&H99000000,Outline=2.5,Shadow=1,Alignment=2,MarginL=54,MarginR=54,MarginV=105'","-shortest","-c:v","libx264","-preset","ultrafast","-crf","29","-pix_fmt","yuv420p","-c:a","aac","-b:a","96k","-movflags","+faststart",str(output)]
         p = await asyncio.create_subprocess_exec(*args,stdout=asyncio.subprocess.DEVNULL,stderr=asyncio.subprocess.PIPE)
         _, err = await p.communicate()
         if p.returncode:
