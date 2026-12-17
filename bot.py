@@ -368,9 +368,13 @@ async def create_video(update, context):
         await reply(update, "Il manque la narration. Utilise /texte ou 🤖 ANALYSE IA.")
         return
     ACTIVE_JOBS.add(uid)
-    status = await update.effective_message.reply_text("⏳ Création en cours… une seule tâche à la fois pour protéger les 2 Go de RAM.")
-    work = Path(tempfile.mkdtemp(prefix="animev3_"))
+    status = None
+    work = None
     try:
+        # Le verrou est toujours libéré, même si Telegram refuse le message initial
+        # ou si la création du dossier temporaire échoue.
+        status = await update.effective_message.reply_text("⏳ Création en cours… une seule tâche à la fois pour protéger les 2 Go de RAM.")
+        work = Path(tempfile.mkdtemp(prefix="animev3_"))
         voice = work / "voice.mp3"
         await make_voice(s["script"], voice, s["voice"])
         inputs = []
@@ -428,9 +432,14 @@ async def create_video(update, context):
         with final.open("rb") as f:
             await update.effective_message.reply_video(f, supports_streaming=True, caption="🎬 Anime Révolution AI V3")
     except Exception as e:
-        await status.edit_text("❌ Échec du montage : " + str(e)[:700])
+        if status is not None:
+            try:
+                await status.edit_text("❌ Échec du montage : " + str(e)[:700])
+            except Exception:
+                pass
     finally:
-        shutil.rmtree(work, ignore_errors=True)
+        if work is not None:
+            shutil.rmtree(work, ignore_errors=True)
         ACTIVE_JOBS.discard(uid)
 
 EDIT_KEYBOARD = ReplyKeyboardMarkup(
