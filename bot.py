@@ -86,12 +86,12 @@ async def reply(update, text):
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.effective_message.reply_text(
-        "🎬 ANIME RÉVOLUTION AI\\n\\nTon studio de création : choisis une fonction ci-dessous. Pour créer une vidéo automatiquement, envoie jusqu’à 30 photos dans l’ordre puis appuie sur CRÉER VIDÉO.",
+        "🎬 ANIME RÉVOLUTION AI\n\nTon studio de création : choisis une fonction ci-dessous. Pour créer une vidéo automatiquement, envoie jusqu’à 30 photos dans l’ordre puis appuie sur CRÉER VIDÉO.",
         reply_markup=KEYBOARD
     )
 
 async def dashboard(update, context):
-    await update.effective_message.reply_text("🌐 ANIME RÉVOLUTION AI — DASHBOARD\\nChoisis une fonctionnalité :", reply_markup=KEYBOARD)
+    await update.effective_message.reply_text("🌐 ANIME RÉVOLUTION AI — DASHBOARD\nChoisis une fonctionnalité :", reply_markup=KEYBOARD)
 
 async def help_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await reply(update, "Commande principale : envoie jusqu’à 30 photos dans l’ordre, puis tape /video pour créer automatiquement la vidéo avec narration française, voix, sous-titres et montage.\n\nAutres commandes : /start /ia /texte /creer /edit /pdf /qualite /voix /musique /medias /projets /reset /version. Utilise uniquement des médias dont tu as les droits.")
@@ -332,17 +332,17 @@ async def ai_script(update, context, automatic=False, create_after=False):
 
 def make_srt(script, total_seconds, output):
     import re, textwrap
-    sentences = [x.strip() for x in re.split(r'(?<=[.!?…])\\s+', script) if x.strip()]
+    sentences = [x.strip() for x in re.split(r'(?<=[.!?…])\s+', script) if x.strip()]
     chunks = []
     for sentence in sentences:
         wrapped = textwrap.wrap(sentence, width=34, break_long_words=False, break_on_hyphens=False)
         if not wrapped:
             wrapped = [sentence]
         for pos in range(0, len(wrapped), 2):
-            chunks.append("\\n".join(wrapped[pos:pos+2]))
+            chunks.append("\n".join(wrapped[pos:pos+2]))
     if not chunks:
         chunks = [script.strip()[:68]]
-    weights = [max(1, len(x.replace("\\n", " "))) for x in chunks]
+    weights = [max(1, len(x.replace("\n", " "))) for x in chunks]
     total_weight = sum(weights)
     cursor = 0.0
     rows = []
@@ -355,8 +355,8 @@ def make_srt(script, total_seconds, output):
     for index, (line, weight) in enumerate(zip(chunks, weights), 1):
         start = cursor
         cursor += total_seconds * weight / total_weight
-        rows.append(f"{index}\\n{stamp(start)} --> {stamp(min(total_seconds, cursor))}\\n{line}\\n")
-    output.write_text("\\n".join(rows), encoding="utf-8")
+        rows.append(f"{index}\n{stamp(start)} --> {stamp(min(total_seconds, cursor))}\n{line}\n")
+    output.write_text("\n".join(rows), encoding="utf-8")
 
 async def video_command(update, context):
     """One-command workflow: analyze the collected photos, narrate, then render."""
@@ -385,7 +385,7 @@ async def dashboard_action(update, context):
     if action == "dash_overview":
         s = session(update.effective_user.id)
         await query.message.reply_text(
-            f"🧊 OVERVIEW\\nPhotos : {len(s['photos'])}/{MAX_PHOTOS}\\nVidéos : {len(s['videos'])}\\nMusique : {'oui' if s['music'] else 'non'}\\nQualité : {s['quality']}p\\nVoix : {'masculine' if s['voice']=='male' else 'féminine'}",
+            f"🧊 OVERVIEW\nPhotos : {len(s['photos'])}/{MAX_PHOTOS}\nVidéos : {len(s['videos'])}\nMusique : {'oui' if s['music'] else 'non'}\nQualité : {s['quality']}p\nVoix : {'masculine' if s['voice']=='male' else 'féminine'}",
             reply_markup=KEYBOARD
         )
         return
@@ -397,7 +397,7 @@ async def dashboard_action(update, context):
     }
     if action in inactive:
         await query.message.reply_text(
-            inactive[action] + "\\nCette section n’est pas activée : aucune fonction de paiement, crédit ou récompense n’est simulée.",
+            inactive[action] + "\nCette section n’est pas activée : aucune fonction de paiement, crédit ou récompense n’est simulée.",
             reply_markup=KEYBOARD
         )
         return
