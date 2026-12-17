@@ -325,10 +325,15 @@ def make_srt(script, total_seconds, output):
     sentences = [x.strip() for x in re.split(r'(?<=[.!?…])\s+', script) if x.strip()]
     chunks = []
     for sentence in sentences:
-        chunks.extend(textwrap.wrap(sentence, width=42, break_long_words=False) or [sentence])
+        # Keep each subtitle compact: at most two short lines.
+        wrapped = textwrap.wrap(sentence, width=34, break_long_words=False, break_on_hyphens=False)
+        if not wrapped:
+            wrapped = [sentence]
+        for pos in range(0, len(wrapped), 2):
+            chunks.append("\\N".join(wrapped[pos:pos+2]))
     if not chunks:
-        chunks = [script.strip()]
-    weights = [max(1, len(x)) for x in chunks]
+        chunks = [script.strip()[:68]]
+    weights = [max(1, len(x.replace("\\N", " "))) for x in chunks]
     total_weight = sum(weights)
     cursor = 0.0
     rows = []
@@ -341,8 +346,8 @@ def make_srt(script, total_seconds, output):
     for index, (line, weight) in enumerate(zip(chunks, weights), 1):
         start = cursor
         cursor += total_seconds * weight / total_weight
-        rows.append(f"{index}\n{stamp(start)} --> {stamp(min(total_seconds, cursor))}\n{line}\n")
-    output.write_text("\n".join(rows), encoding="utf-8")
+        rows.append(f"{index}\\n{stamp(start)} --> {stamp(min(total_seconds, cursor))}\\n{line}\\n")
+    output.write_text("\\n".join(rows), encoding="utf-8")
 
 async def video_command(update, context):
     """One-command workflow: analyze the collected photos, narrate, then render."""
@@ -371,36 +376,31 @@ async def on_video_choice(update, context):
     await create_video(update, context)
 
 async def make_voice(text, output, voice):
+    selected = VOICE_FEMALE if voice == "female" else VOICE_MALE
+    # Use the explicitly selected Edge neural voice; never silently substitute a female voice.
     try:
         import edge_tts
-        selected = VOICE_FEMALE if voice == "female" else VOICE_MALE
         await edge_tts.Communicate(text, selected).save(str(output))
-        if output.exists() and output.stat().st_size:
+        if output.exists() and output.stat().st_size > 1000:
             return
-    except Exception:
-        pass
-    # Prefer the local French voice as a no-network fallback; gTTS is the last resort.
+    except Exception as exc:
+        print(f"[TTS] Edge voice {selected} unavailable: {type(exc).__name__}: {exc}", flush=True)
+        output.unlink(missing_ok=True)
+    # Offline fallback: select a masculine French eSpeak variant.
     wav = output.with_suffix(".wav")
     try:
-        proc = await asyncio.create_subprocess_exec("espeak-ng", "-v", "fr", "-s", "145", "-w", str(wav), text)
-        await proc.communicate()
+        proc = await asyncio.create_subprocess_exec("espeak-ng", "-v", "fr+m3", "-s", "142", "-w", str(wav), text)
+        _, err = await proc.communicate()
         if proc.returncode == 0 and wav.exists() and wav.stat().st_size:
-            proc = await asyncio.create_subprocess_exec("ffmpeg","-y","-i",str(wav),"-codec:a","libmp3lame",str(output),stdout=asyncio.subprocess.DEVNULL,stderr=asyncio.subprocess.PIPE)
-            await proc.communicate()
+            proc = await asyncio.create_subprocess_exec("ffmpeg","-y","-threads","1","-i",str(wav),"-codec:a","libmp3lame",str(output),stdout=asyncio.subprocess.DEVNULL,stderr=asyncio.subprocess.PIPE)
+            _, err = await proc.communicate()
             wav.unlink(missing_ok=True)
             if proc.returncode == 0 and output.exists() and output.stat().st_size:
                 return
-    except Exception:
-        pass
+    except Exception as exc:
+        print(f"[TTS] eSpeak male fallback failed: {type(exc).__name__}: {exc}", flush=True)
     wav.unlink(missing_ok=True)
-    try:
-        from gtts import gTTS
-        await asyncio.to_thread(lambda: gTTS(text=text, lang="fr").save(str(output)))
-        if output.exists() and output.stat().st_size:
-            return
-    except Exception:
-        pass
-    raise RuntimeError("Aucun moteur vocal n'a pu créer la narration. Vérifie la connexion TTS et la présence de espeak-ng.")
+    raise RuntimeError("Voix masculine indisponible : Edge Henri et le secours eSpeak fr+m3 ont échoué. Aucune voix féminine de remplacement n'a été utilisée.")
 
 def duration(path):
     out = run("ffprobe","-v","error","-show_entries","format=duration","-of","csv=p=0",str(path))
@@ -444,8 +444,9 @@ async def create_video(update, context):
                 vf = f"scale={target_w}:{target_h}:force_original_aspect_ratio=decrease,pad={target_w}:{target_h}:(ow-iw)/2:(oh-ih)/2,setsar=1"
                 cmd = ["ffmpeg","-y","-threads","1","-filter_threads","1","-i",str(src),"-t",str(per),"-vf",vf,"-an","-r","24","-c:v","libx264","-preset","ultrafast","-crf","30","-pix_fmt","yuv420p",str(clip)]
             else:
-                # Static Ken-Burns zoompan is expensive on small RAM servers; use a light, stable 24-fps frame.
-                vf = f"scale={target_w}:{target_h}:force_original_aspect_ratio=decrease,pad={target_w}:{target_h}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=24,format=yuv420p"
+                # Gentle Ken-Burns motion: slow zoom plus slight pan, with one FFmpeg thread for 2-GB hosts.
+                frames = max(24, int(per * 24))
+                vf = f"scale={target_w}:{target_h}:force_original_aspect_ratio=increase,crop={target_w}:{target_h},zoompan=z='min(zoom+0.00035,1.045)':x='iw/2-(iw/zoom/2)+sin(on/90)*iw*0.012':y='ih/2-(ih/zoom/2)+cos(on/110)*ih*0.010':d={frames}:s={target_w}x{target_h}:fps=24,setsar=1,format=yuv420p"
                 cmd = ["ffmpeg","-y","-threads","1","-filter_threads","1","-loop","1","-framerate","24","-i",str(src),"-t",str(per),"-vf",vf,"-an","-r","24","-c:v","libx264","-preset","ultrafast","-crf","30","-pix_fmt","yuv420p",str(clip)]
             proc = await asyncio.create_subprocess_exec(*cmd,stdout=asyncio.subprocess.DEVNULL,stderr=asyncio.subprocess.PIPE)
             _, err = await proc.communicate()
@@ -472,7 +473,7 @@ async def create_video(update, context):
             args += ["-filter_complex","[1:a]volume=1.0[v];[2:a]volume=0.12[m];[v][m]amix=inputs=2:duration=first[a]","-map","0:v","-map","[a]"]
         else:
             args += ["-map","0:v","-map","1:a"]
-        args += ["-vf", subtitle_filter + ":force_style='FontName=DejaVu Sans,FontSize=18,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,BorderStyle=1,Outline=2,Shadow=1,Alignment=2,MarginV=55'","-shortest","-c:v","libx264","-preset","ultrafast","-crf","29","-pix_fmt","yuv420p","-c:a","aac","-b:a","96k","-movflags","+faststart",str(output)]
+        args += ["-vf", subtitle_filter + ":force_style='FontName=DejaVu Sans,FontSize=23,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,BorderStyle=3,BackColour=&H99000000,Outline=1,Shadow=0,Alignment=2,MarginV=90'","-shortest","-c:v","libx264","-preset","ultrafast","-crf","29","-pix_fmt","yuv420p","-c:a","aac","-b:a","96k","-movflags","+faststart",str(output)]
         p = await asyncio.create_subprocess_exec(*args,stdout=asyncio.subprocess.DEVNULL,stderr=asyncio.subprocess.PIPE)
         _, err = await p.communicate()
         if p.returncode:
