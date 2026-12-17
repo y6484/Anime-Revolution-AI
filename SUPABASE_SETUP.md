@@ -18,6 +18,7 @@ Do not use the publishable/anon key for this server-side integration. Rotate any
 - Mirrors uploaded Telegram photos, videos, and audio into the private `anime-inputs` bucket.
 - Mirrors completed video, PDF, edited-video and trimmed-video files into private `anime-outputs`.
 - Registers each uploaded object in `public.media_assets` and upserts the Telegram user in `public.bot_users`.
+- Streams uploads in bounded 1 MiB chunks to avoid loading an entire video/PDF into the bot process RAM.
 - Keeps local copies for the current processing pipeline, so existing features are not broken if Supabase is unavailable.
 - Does not delete local files, create signed download links, or claim that cloud-only processing is ready.
 
