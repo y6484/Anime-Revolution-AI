@@ -66,6 +66,11 @@ async def reply(update, text):
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await reply(update, "🎬 ANIME RÉVOLUTION AI — V3.2\n\nEnvoie tes images dans l’ordre. Après quelques secondes sans nouvel envoi, le bot les analyse automatiquement et prépare une narration française. Tu peux la corriger puis créer la vidéo.\n\nLa vidéo contient narration, musique facultative et sous-titres incrustés en bas. Jusqu’à 30 images. PDF manga et studio de montage disponibles. 720p conseillé sur 2 Go RAM.")
 
+async def ping(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Commande légère pour vérifier que le bot répond."""
+    await reply(update, "🏓 PONG ! Anime Révolution AI est actif. Telegram ↔ Bot : OK.")
+
+
 async def help_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await reply(update, "Commandes : /start /ia /texte /creer /edit /pdf /qualite /voix /musique /medias /projets /reset /version\n\nPhotos : envoie-les une par une ou en album. Vidéos : MP4/MOV. Audio : MP3/M4A/OGG/WAV. Utilise uniquement des médias dont tu as les droits.")
 
@@ -538,7 +543,7 @@ async def version(update, context):
 async def post_init(app):
     db_init()
     commands = [
-        ("start", "Ouvrir le menu"), ("aide", "Afficher l’aide"),
+        ("start", "Ouvrir le menu"), ("ping", "Tester la réponse du bot"), ("aide", "Afficher l’aide"),
         ("texte", "Ajouter une narration"), ("ia", "Analyser les images"),
         ("creer", "Créer une vidéo"), ("edit", "Modifier une vidéo"),
         ("pdf", "Créer un chapitre manga PDF"), ("qualite", "Changer la qualité"),
@@ -556,6 +561,7 @@ def main():
             raise SystemExit(f"{binary} introuvable : installe FFmpeg sur l'hébergement.")
     app = Application.builder().token(TOKEN).post_init(post_init).build()
     app.add_handler(CommandHandler("start", start))
+    app.add_handler(CommandHandler("ping", ping))
     app.add_handler(CommandHandler("aide", help_cmd))
     app.add_handler(CommandHandler("texte", set_script))
     app.add_handler(CommandHandler("ia", ai_script))
