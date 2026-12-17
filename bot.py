@@ -309,8 +309,16 @@ async def ai_script(update, context, automatic=False, create_after=False):
             await create_video(update, context)
             return
         await status.edit_text("✅ Résumé et narration prêts ! Relis le texte.\n\n" + s["script"][:3500] + "\n\nTu peux modifier le texte avec ✍️ NARRATION.", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🎬 CRÉER LA VIDÉO", callback_data="make_video")], [InlineKeyboardButton("✍️ MODIFIER LA NARRATION", callback_data="edit_story")]]))
+    except urllib.error.HTTPError as e:
+        try:
+            raw_error = e.read().decode("utf-8", errors="replace")
+            parsed_error = json.loads(raw_error)
+            detail = parsed_error.get("error", {}).get("message", raw_error)
+        except Exception:
+            detail = "Réponse du fournisseur IA illisible."
+        await status.edit_text(f"Erreur IA Google (HTTP {e.code}) : {str(detail)[:500]}")
     except Exception as e:
-        await status.edit_text(f"Erreur IA : {str(e)[:350]}")
+        await status.edit_text(f"Erreur IA : {type(e).__name__} — {str(e)[:300]}")
 
 def make_srt(script, total_seconds, output):
     import re, textwrap
