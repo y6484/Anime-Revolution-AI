@@ -371,22 +371,28 @@ async def make_voice(text, output, voice):
             return
     except Exception:
         pass
+    # Prefer the local French voice as a no-network fallback; gTTS is the last resort.
+    wav = output.with_suffix(".wav")
+    try:
+        proc = await asyncio.create_subprocess_exec("espeak-ng", "-v", "fr", "-s", "145", "-w", str(wav), text)
+        await proc.communicate()
+        if proc.returncode == 0 and wav.exists() and wav.stat().st_size:
+            proc = await asyncio.create_subprocess_exec("ffmpeg","-y","-i",str(wav),"-codec:a","libmp3lame",str(output),stdout=asyncio.subprocess.DEVNULL,stderr=asyncio.subprocess.PIPE)
+            await proc.communicate()
+            wav.unlink(missing_ok=True)
+            if proc.returncode == 0 and output.exists() and output.stat().st_size:
+                return
+    except Exception:
+        pass
+    wav.unlink(missing_ok=True)
     try:
         from gtts import gTTS
         await asyncio.to_thread(lambda: gTTS(text=text, lang="fr").save(str(output)))
-        return
+        if output.exists() and output.stat().st_size:
+            return
     except Exception:
         pass
-    wav = output.with_suffix(".wav")
-    proc = await asyncio.create_subprocess_exec("espeak-ng", "-v", "fr", "-s", "145", "-w", str(wav), text)
-    await proc.communicate()
-    if proc.returncode:
-        raise RuntimeError("Aucun moteur vocal n'a pu créer la narration.")
-    proc = await asyncio.create_subprocess_exec("ffmpeg","-y","-i",str(wav),"-codec:a","libmp3lame",str(output),stdout=asyncio.subprocess.DEVNULL,stderr=asyncio.subprocess.PIPE)
-    await proc.communicate()
-    wav.unlink(missing_ok=True)
-    if proc.returncode:
-        raise RuntimeError("Conversion audio impossible.")
+    raise RuntimeError("Aucun moteur vocal n'a pu créer la narration. Vérifie la connexion TTS et la présence de espeak-ng.")
 
 def duration(path):
     out = run("ffprobe","-v","error","-show_entries","format=duration","-of","csv=p=0",str(path))
@@ -582,7 +588,7 @@ async def reset(update, context):
     await reply(update, "♻️ Session réinitialisée. Les exports enregistrés ne sont pas supprimés.")
 
 async def version(update, context):
-    await reply(update, "Anime Révolution AI V3.2.0\nAnalyse automatique des images, narration française, vidéo MP4 avec sous-titres incrustés, musique, montage et export PDF.\nMise à jour du code via le déploiement Git/KELVHOST.")
+    await reply(update, "Anime Révolution AI V3.3.0\nCommande /video : analyse des photos, narration française, voix, sous-titres et export MP4 automatique. Jusqu’à 30 photos. Musique facultative, montage et export PDF.")
 
 async def post_init(app):
     db_init()
