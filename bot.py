@@ -300,7 +300,7 @@ async def ai_script(update, context, automatic=False, create_after=False):
         await reply(update, "La fonction IA nécessite GEMINI_API_KEY dans les variables secrètes de l'hébergeur.")
         return
     status = await update.effective_message.reply_text("🤖 Analyse IA en cours…")
-    parts = [{"text": "Tu es scénariste d’une chaîne YouTube spécialisée dans les résumés d’anime et de manga. Les images sont des cases/scènes successives dans leur ordre d’envoi. Ta mission est de RACONTER L’HISTOIRE, pas de décrire les images.\n\nRÈGLES STRICTES :\n- Écris un vrai récit de résumé en français naturel, vivant et fluide, à la troisième personne, comme une narration de vidéo YouTube.\n- Explique les événements qui font avancer l’histoire : situation, objectif, conflit, décision, combat ou retournement visible, puis conséquence.\n- Ne dis jamais « on voit », « sur cette image », « le personnage porte », « il y a », et ne décris ni couleurs, vêtements, cadrages, expressions ou décors sauf si cela change réellement l’histoire.\n- Ne raconte pas chaque case une par une. Regroupe les images en quelques séquences cohérentes et garde seulement les moments importants.\n- Lis le texte présent dans les bulles pour comprendre le contexte, mais ne le recopie pas et n’invente pas de dialogue.\n- N’invente aucun nom, pouvoir, événement, motivation ou lien entre personnages qui n’est pas soutenu par les images. Si un élément manque, formule prudemment sans combler les trous.\n- Commence directement par une accroche narrative, puis raconte avec des transitions. Termine sur la conséquence ou le suspense réellement établi.\n- Produis environ 110 à 150 mots, uniquement le texte de narration, sans titre, liste, commentaire ni description visuelle."}]
+    parts = [{"text": "Tu es le scénariste-narrateur d'une excellente chaîne YouTube de résumés d'anime et de manga. Les images sont des scènes/cases successives dans leur ordre d'envoi. Tu dois reconstruire et raconter le fil de l'histoire, pas commenter les images.\n\nOBJECTIF : produire une narration française captivante, claire et facile à suivre, comme un vrai récit raconté par un narrateur humain.\n- Identifie d'abord mentalement qui agit, ce que chaque personnage cherche à faire, ce qui l'en empêche et ce qui change ensuite.\n- Raconte les actions et leurs conséquences dans le bon ordre. Fais comprendre les enjeux et les liens de cause à effet, sans transformer le texte en liste de scènes.\n- Utilise des transitions naturelles (« Mais la situation bascule… », « C'est alors que… », « Pourtant… ») seulement lorsqu'elles correspondent réellement à l'histoire.\n- Donne du rythme : phrases courtes pour les moments tendus, phrases plus développées pour expliquer le contexte. Évite les répétitions et les phrases vagues.\n- Ne décris jamais l'image : pas de « on voit », « sur cette image », ni de description des vêtements, couleurs, cadrages, expressions ou décors.\n- Utilise les bulles comme indices pour comprendre l'histoire, mais ne recopie pas les dialogues.\n- N'invente aucun nom, pouvoir, événement, intention ou relation. Si les images ne permettent pas de comprendre un détail, reste neutre plutôt que d'inventer.\n- Démarre directement par une accroche liée à l'événement important. Termine sur une conséquence ou un suspense réellement présent dans les scènes.\n- Écris environ 150 à 190 mots en français naturel. Retourne uniquement la narration, sans titre, puces, notes ni commentaire." }]
     for index, path in enumerate(images[:MAX_PHOTOS], 1):
         raw = await asyncio.to_thread(path.read_bytes)
         parts.append({"text": f"Image {index}, dans l'ordre d'envoi :" })
@@ -530,21 +530,21 @@ async def create_video(update, context):
                 vf = f"scale={target_w}:{target_h}:force_original_aspect_ratio=decrease,pad={target_w}:{target_h}:(ow-iw)/2:(oh-ih)/2,setsar=1"
                 cmd = ["ffmpeg","-y","-threads","1","-filter_threads","1","-i",str(src),"-t",str(per),"-vf",vf,"-an","-r","24","-c:v","libx264","-preset","ultrafast","-crf","30","-pix_fmt","yuv420p",str(clip)]
             else:
-                # Gentle Ken-Burns motion: slow zoom plus slight pan, with one FFmpeg thread for 2-GB hosts.
-                # Alternate close push-in, pull-back and gentle lateral movement per image.
+                # Ken-Burns plus marqué : gros plans lisibles et déplacements doux.
+                # Alternance rapproché, recul et panoramique pour mieux suivre les cases.
                 mode = i % 3
                 if mode == 0:
-                    zoom_expr = "min(zoom+0.0008,1.12)"
-                    pan_x = "iw/2-(iw/zoom/2)+sin(on/75)*iw*0.018"
-                    pan_y = "ih/2-(ih/zoom/2)+cos(on/95)*ih*0.014"
+                    zoom_expr = "min(zoom+0.0018,1.28)"
+                    pan_x = "iw/2-(iw/zoom/2)+sin(on/90)*iw*0.035"
+                    pan_y = "ih/2-(ih/zoom/2)+cos(on/110)*ih*0.025"
                 elif mode == 1:
-                    zoom_expr = "if(eq(on,1),1.12,max(1.0,zoom-0.0008))"
-                    pan_x = "iw/2-(iw/zoom/2)+sin(on/85)*iw*0.012"
-                    pan_y = "ih/2-(ih/zoom/2)"
+                    zoom_expr = "if(eq(on,1),1.25,max(1.0,zoom-0.0016))"
+                    pan_x = "iw/2-(iw/zoom/2)+sin(on/100)*iw*0.025"
+                    pan_y = "ih/2-(ih/zoom/2)+cos(on/120)*ih*0.018"
                 else:
-                    zoom_expr = "min(zoom+0.00045,1.07)"
-                    pan_x = "iw/2-(iw/zoom/2)+sin(on/65)*iw*0.022"
-                    pan_y = "ih/2-(ih/zoom/2)+cos(on/80)*ih*0.018"
+                    zoom_expr = "min(zoom+0.0012,1.18)"
+                    pan_x = "iw/2-(iw/zoom/2)+sin(on/70)*iw*0.045"
+                    pan_y = "ih/2-(ih/zoom/2)+cos(on/95)*ih*0.03"
                 vf = f"scale={target_w}:{target_h}:force_original_aspect_ratio=increase,crop={target_w}:{target_h},zoompan=z='{zoom_expr}':x='{pan_x}':y='{pan_y}':d=1:s={target_w}x{target_h}:fps=24,setsar=1,format=yuv420p"
                 cmd = ["ffmpeg","-y","-threads","1","-filter_threads","1","-loop","1","-framerate","24","-i",str(src),"-t",str(per),"-vf",vf,"-an","-r","24","-c:v","libx264","-preset","ultrafast","-crf","30","-pix_fmt","yuv420p",str(clip)]
             proc = await asyncio.create_subprocess_exec(*cmd,stdout=asyncio.subprocess.DEVNULL,stderr=asyncio.subprocess.PIPE)
@@ -572,7 +572,7 @@ async def create_video(update, context):
             args += ["-filter_complex","[1:a]volume=1.0[v];[2:a]volume=0.12[m];[v][m]amix=inputs=2:duration=first[a]","-map","0:v","-map","[a]"]
         else:
             args += ["-map","0:v","-map","1:a"]
-        args += ["-vf", subtitle_filter + ":force_style='FontName=DejaVu Sans,FontSize=29,Bold=1,PrimaryColour=&H00FFFFFF,OutlineColour=&H00101018,BorderStyle=1,BackColour=&H99000000,Outline=2.5,Shadow=1,Alignment=2,MarginL=54,MarginR=54,MarginV=105'","-shortest","-c:v","libx264","-preset","ultrafast","-crf","29","-pix_fmt","yuv420p","-c:a","aac","-b:a","96k","-movflags","+faststart",str(output)]
+        args += ["-vf", subtitle_filter + ":force_style='FontName=DejaVu Sans,FontSize=20,Bold=1,PrimaryColour=&H00FFFFFF,OutlineColour=&H00101018,BorderStyle=1,BackColour=&H99000000,Outline=1.5,Shadow=0,Alignment=2,MarginL=54,MarginR=54,MarginV=70'","-shortest","-c:v","libx264","-preset","ultrafast","-crf","29","-pix_fmt","yuv420p","-c:a","aac","-b:a","96k","-movflags","+faststart",str(output)]
         p = await asyncio.create_subprocess_exec(*args,stdout=asyncio.subprocess.DEVNULL,stderr=asyncio.subprocess.PIPE)
         _, err = await p.communicate()
         if p.returncode:
