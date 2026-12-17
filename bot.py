@@ -421,12 +421,14 @@ async def create_video(update, context):
     ACTIVE_JOBS.add(uid)
     status = None
     work = None
+    stage = "initialisation"
     try:
         # Le verrou est toujours libéré, même si Telegram refuse le message initial
         # ou si la création du dossier temporaire échoue.
         status = await update.effective_message.reply_text("⏳ Création en cours… une seule tâche à la fois pour protéger les 2 Go de RAM.")
         work = Path(tempfile.mkdtemp(prefix="animev3_"))
         voice = work / "voice.mp3"
+        stage = "génération de la voix"
         await make_voice(s["script"], voice, s["voice"])
         inputs = []
         clips = []
@@ -436,42 +438,46 @@ async def create_video(update, context):
         media = s["photos"] + s["videos"]
         per = max(2.5, min(12.0, duration(voice) / max(1,len(media))))
         for i, src in enumerate(media):
+            stage = f"encodage du média {i+1}/{len(media)}"
             clip = work / f"part_{i:03d}.mp4"
             if src.suffix.lower() in {".mp4",".mov",".mkv",".webm"}:
                 vf = f"scale={target_w}:{target_h}:force_original_aspect_ratio=decrease,pad={target_w}:{target_h}:(ow-iw)/2:(oh-ih)/2,setsar=1"
-                cmd = ["ffmpeg","-y","-i",str(src),"-t",str(per),"-vf",vf,"-an","-r","24","-c:v","libx264","-preset","ultrafast","-crf","30","-pix_fmt","yuv420p",str(clip)]
+                cmd = ["ffmpeg","-y","-threads","1","-filter_threads","1","-i",str(src),"-t",str(per),"-vf",vf,"-an","-r","24","-c:v","libx264","-preset","ultrafast","-crf","30","-pix_fmt","yuv420p",str(clip)]
             else:
-                frames = max(24,int(per*24))
-                vf = f"scale={target_w}:{target_h}:force_original_aspect_ratio=increase,crop={target_w}:{target_h},zoompan=z='min(zoom+0.0005,1.06)':d={frames}:s={target_w}x{target_h}:fps=24,format=yuv420p"
-                cmd = ["ffmpeg","-y","-loop","1","-i",str(src),"-t",str(per),"-vf",vf,"-an","-c:v","libx264","-preset","ultrafast","-crf","30","-pix_fmt","yuv420p",str(clip)]
+                # Static Ken-Burns zoompan is expensive on small RAM servers; use a light, stable 24-fps frame.
+                vf = f"scale={target_w}:{target_h}:force_original_aspect_ratio=decrease,pad={target_w}:{target_h}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=24,format=yuv420p"
+                cmd = ["ffmpeg","-y","-threads","1","-filter_threads","1","-loop","1","-framerate","24","-i",str(src),"-t",str(per),"-vf",vf,"-an","-r","24","-c:v","libx264","-preset","ultrafast","-crf","30","-pix_fmt","yuv420p",str(clip)]
             proc = await asyncio.create_subprocess_exec(*cmd,stdout=asyncio.subprocess.DEVNULL,stderr=asyncio.subprocess.PIPE)
             _, err = await proc.communicate()
             if proc.returncode:
                 raise RuntimeError(err.decode(errors="ignore")[-500:])
             clips.append(clip)
             await status.edit_text(f"🎞️ Montage : {i+1}/{len(media)} éléments traités…")
+        stage = "assemblage des séquences"
         concat = work / "list.txt"
         concat.write_text("".join(f"file '{p.as_posix()}'\n" for p in clips))
         joined = work / "joined.mp4"
-        p = await asyncio.create_subprocess_exec("ffmpeg","-y","-f","concat","-safe","0","-i",str(concat),"-c","copy",str(joined),stdout=asyncio.subprocess.DEVNULL,stderr=asyncio.subprocess.PIPE)
+        p = await asyncio.create_subprocess_exec("ffmpeg","-y","-threads","1","-f","concat","-safe","0","-i",str(concat),"-c","copy",str(joined),stdout=asyncio.subprocess.DEVNULL,stderr=asyncio.subprocess.PIPE)
         _, err = await p.communicate()
         if p.returncode:
             raise RuntimeError(err.decode(errors="ignore")[-500:])
+        stage = "préparation des sous-titres et de la vidéo finale"
         output = work / "anime_revolution_v3.mp4"
         subtitle_file = work / "captions.srt"
         make_srt(s["script"], duration(voice), subtitle_file)
         subtitle_filter = "subtitles=" + str(subtitle_file).replace("\\", "/").replace(":", "\\:")
-        args = ["ffmpeg","-y","-i",str(joined),"-i",str(voice)]
+        args = ["ffmpeg","-y","-threads","1","-filter_threads","1","-i",str(joined),"-i",str(voice)]
         if s["music"] and Path(s["music"]).exists():
             args += ["-i",str(s["music"])]
             args += ["-filter_complex","[1:a]volume=1.0[v];[2:a]volume=0.12[m];[v][m]amix=inputs=2:duration=first[a]","-map","0:v","-map","[a]"]
         else:
             args += ["-map","0:v","-map","1:a"]
-        args += ["-vf", subtitle_filter + ":force_style='FontName=DejaVu Sans,FontSize=18,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,BorderStyle=1,Outline=2,Shadow=1,Alignment=2,MarginV=55'","-shortest","-c:v","libx264","-preset","ultrafast","-crf","29","-c:a","aac","-b:a","96k","-movflags","+faststart",str(output)]
+        args += ["-vf", subtitle_filter + ":force_style='FontName=DejaVu Sans,FontSize=18,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,BorderStyle=1,Outline=2,Shadow=1,Alignment=2,MarginV=55'","-shortest","-c:v","libx264","-preset","ultrafast","-crf","29","-pix_fmt","yuv420p","-c:a","aac","-b:a","96k","-movflags","+faststart",str(output)]
         p = await asyncio.create_subprocess_exec(*args,stdout=asyncio.subprocess.DEVNULL,stderr=asyncio.subprocess.PIPE)
         _, err = await p.communicate()
         if p.returncode:
             raise RuntimeError(err.decode(errors="ignore")[-600:])
+        stage = "enregistrement et envoi de la vidéo"
         final = s["folder"] / output.name
         shutil.copy2(output, final)
         await mirror_to_supabase(uid, final, "output")
@@ -484,6 +490,7 @@ async def create_video(update, context):
         with final.open("rb") as f:
             await update.effective_message.reply_video(f, supports_streaming=True, caption="🎬 Anime Révolution AI V3")
     except Exception as e:
+        print(f"[VIDEO] Échec à l’étape {stage}: {type(e).__name__}: {e}", flush=True)
         if status is not None:
             try:
                 await status.edit_text("❌ Échec du montage : " + str(e)[:700])
