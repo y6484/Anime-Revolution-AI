@@ -387,9 +387,9 @@ async def dashboard_action(update, context):
         return
     if action == "dash_overview":
         s = session(update.effective_user.id)
-        await query.message.reply_text(
+        await query.message.edit_text(
             f"🧊 OVERVIEW\nPhotos : {len(s['photos'])}/{MAX_PHOTOS}\nVidéos : {len(s['videos'])}\nMusique : {'oui' if s['music'] else 'non'}\nQualité : {s['quality']}p\nVoix : {'masculine' if s['voice']=='male' else 'féminine'}",
-            reply_markup=KEYBOARD
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ RETOUR AU DASHBOARD", callback_data="dash_home")]])
         )
         return
     inactive = {
