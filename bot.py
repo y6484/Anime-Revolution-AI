@@ -12,6 +12,7 @@ from pathlib import Path
 
 from telegram import BotCommand, ReplyKeyboardMarkup, Update, InlineKeyboardMarkup, InlineKeyboardButton
 from telegram.ext import Application, CommandHandler, ContextTypes, MessageHandler, CallbackQueryHandler, filters
+import supabase_backend as cloud
 
 TOKEN = os.getenv("TELEGRAM_BOT_TOKEN")
 GEMINI_KEY = os.getenv("GEMINI_API_KEY")
@@ -59,6 +60,22 @@ def session(uid):
 
 def run(*args):
     return subprocess.run(args, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+
+async def mirror_to_supabase(uid, path, role="input"):
+    """Mirror media to private Supabase storage without blocking Telegram updates."""
+    if not cloud.is_configured():
+        return None
+    try:
+        result = await asyncio.to_thread(
+            cloud.upload_media, uid, path, role=role
+        )
+        print(f"Supabase media saved: {result['bucket']}/{result['object_path']}")
+        return result
+    except Exception as exc:
+        # Keep the existing local workflow alive if cloud storage is unavailable.
+        print(f"Supabase media mirror failed: {type(exc).__name__}: {exc}")
+        return None
+
 
 async def reply(update, text):
     await update.effective_message.reply_text(text, reply_markup=KEYBOARD)
@@ -126,6 +143,7 @@ async def build_manga_pdf(update, context, title):
         await asyncio.to_thread(render_pdf)
         if not output.exists() or output.stat().st_size == 0:
             raise RuntimeError("Le PDF n’a pas été créé.")
+        await mirror_to_supabase(uid, output, "output")
         if output.stat().st_size > 49 * 1024 * 1024:
             await status.edit_text("Le PDF est créé et conservé sur le serveur, mais dépasse la limite d’envoi Telegram. Réduis le nombre ou la résolution des images.")
             return
@@ -195,6 +213,7 @@ async def download_media(update, context, file_id, name, kind):
     tgfile = await context.bot.get_file(file_id)
     path = folder / name
     await tgfile.download_to_drive(path)
+    await mirror_to_supabase(update.effective_user.id, path, "input")
     if kind == "photo":
         s["photos"].append(path)
     elif kind == "video":
@@ -423,6 +442,7 @@ async def create_video(update, context):
             raise RuntimeError(err.decode(errors="ignore")[-600:])
         final = s["folder"] / output.name
         shutil.copy2(output, final)
+        await mirror_to_supabase(uid, final, "output")
         with sqlite3.connect(DB) as con:
             con.execute("INSERT INTO projects(user_id,title,output_path,status) VALUES(?,?,?,?)",(uid,output.name,str(final),"done"))
         if final.stat().st_size > 49 * 1024 * 1024:
@@ -493,6 +513,7 @@ async def select_edit_action(update, context):
         p = await asyncio.create_subprocess_exec(*args, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE)
         _, err = await p.communicate()
         if p.returncode: raise RuntimeError(err.decode(errors="ignore")[-450:])
+        await mirror_to_supabase(uid, out, "output")
         await status.edit_text("✅ Vidéo modifiée !")
         if out.stat().st_size < 49 * 1024 * 1024:
             with out.open("rb") as vf: await update.effective_message.reply_video(vf, supports_streaming=True, caption="Anime Révolution AI — " + tag)
@@ -517,6 +538,7 @@ async def trim_video(update, context, value):
         p = await asyncio.create_subprocess_exec("ffmpeg", "-y", "-ss", str(start_s), "-to", str(end_s), "-i", str(s["videos"][-1]), "-c:v", "libx264", "-preset", "ultrafast", "-crf", "29", "-c:a", "aac", "-b:a", "96k", str(out), stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE)
         _, err = await p.communicate()
         if p.returncode: raise RuntimeError(err.decode(errors="ignore")[-450:])
+        await mirror_to_supabase(uid, out, "output")
         await status.edit_text("✅ Découpage terminé !")
         if out.stat().st_size < 49 * 1024 * 1024:
             with out.open("rb") as vf: await update.effective_message.reply_video(vf, supports_streaming=True, caption="Vidéo découpée — Anime Révolution AI")
