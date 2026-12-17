@@ -81,10 +81,10 @@ async def reply(update, text):
     await update.effective_message.reply_text(text, reply_markup=KEYBOARD)
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await reply(update, "🎬 ANIME RÉVOLUTION AI — V3.2\n\nEnvoie tes images dans l’ordre. Après quelques secondes sans nouvel envoi, le bot les analyse automatiquement et prépare une narration française. Tu peux la corriger puis créer la vidéo.\n\nLa vidéo contient narration, musique facultative et sous-titres incrustés en bas. Jusqu’à 30 images. PDF manga et studio de montage disponibles. 720p conseillé sur 2 Go RAM.")
+    await reply(update, "🎬 ANIME RÉVOLUTION AI — V3.3\n\nEnvoie jusqu’à 30 photos dans l’ordre, puis tape /video. Le bot analyse les images, écrit une narration française, génère la voix, ajoute les sous-titres et assemble automatiquement la vidéo MP4.\n\nVoix masculine sélectionnée par défaut. Musique facultative. 720p conseillé sur un serveur de 2 Go RAM.")
 
 async def help_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await reply(update, "Commandes : /start /ia /texte /creer /edit /pdf /qualite /voix /musique /medias /projets /reset /version\n\nPhotos : envoie-les une par une ou en album. Vidéos : MP4/MOV. Audio : MP3/M4A/OGG/WAV. Utilise uniquement des médias dont tu as les droits.")
+    await reply(update, "Commande principale : envoie jusqu’à 30 photos dans l’ordre, puis tape /video pour créer automatiquement la vidéo avec narration française, voix, sous-titres et montage.\n\nAutres commandes : /start /ia /texte /creer /edit /pdf /qualite /voix /musique /medias /projets /reset /version. Utilise uniquement des médias dont tu as les droits.")
 
 async def create_manga_pdf(update, context):
     s = session(update.effective_user.id)
@@ -192,7 +192,7 @@ async def receive_text(update, context):
     actions = {
         "🤖 ANALYSE IA": ai_script, "✍️ NARRATION": set_script,
         "🎙️ VOIX": voice_menu, "🎵 MUSIQUE": music_menu,
-        "📸 MES MÉDIAS": media_count, "🎬 CRÉER VIDÉO": create_video,
+        "📸 MES MÉDIAS": media_count, "🎬 CRÉER VIDÉO": video_command,
         "📖 CRÉER MANGA PDF": create_manga_pdf,
         "✂️ ÉDITER VIDÉO": edit_menu, "⚙️ QUALITÉ": quality_menu,
         "✨ Luminosité +": select_edit_action, "🎨 Contraste +": select_edit_action,
@@ -229,11 +229,8 @@ async def receive_photo(update, context):
         return
     p = update.message.photo[-1]
     await download_media(update, context, p.file_id, f"photo_{len(s['photos'])+1:02d}.jpg", "photo")
-    uid = update.effective_user.id
-    old = PHOTO_ANALYSIS_TASKS.get(uid)
-    if old and not old.done():
-        old.cancel()
-    PHOTO_ANALYSIS_TASKS[uid] = asyncio.create_task(auto_analyse_after_upload(update, context))
+    # Les photos sont collectées sans démarrer plusieurs analyses concurrentes.
+    # L'utilisateur déclenche le traitement complet avec /video.
 
 async def auto_analyse_after_upload(update, context):
     try:
@@ -283,7 +280,7 @@ async def quality_menu(update, context):
     s["quality"] = "1080" if s["quality"] == "720" else "720"
     await reply(update, f"⚙️ Qualité choisie : {s['quality']}p. Sur un serveur 2 Go, 720p est recommandé.")
 
-async def ai_script(update, context, automatic=False):
+async def ai_script(update, context, automatic=False, create_after=False):
     s = session(update.effective_user.id)
     images = s["photos"]
     if not images:
@@ -307,6 +304,10 @@ async def ai_script(update, context, automatic=False):
     try:
         result = await asyncio.to_thread(ask)
         s["script"] = result["candidates"][0]["content"]["parts"][0]["text"].strip()[:MAX_SCRIPT]
+        if create_after:
+            await status.edit_text("✅ Narration créée. Préparation de la voix et du montage…")
+            await create_video(update, context)
+            return
         await status.edit_text("✅ Résumé et narration prêts ! Relis le texte.\n\n" + s["script"][:3500] + "\n\nTu peux modifier le texte avec ✍️ NARRATION.", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🎬 CRÉER LA VIDÉO", callback_data="make_video")], [InlineKeyboardButton("✍️ MODIFIER LA NARRATION", callback_data="edit_story")]]))
     except Exception as e:
         await status.edit_text(f"Erreur IA : {str(e)[:350]}")
@@ -334,6 +335,23 @@ def make_srt(script, total_seconds, output):
         cursor += total_seconds * weight / total_weight
         rows.append(f"{index}\n{stamp(start)} --> {stamp(min(total_seconds, cursor))}\n{line}\n")
     output.write_text("\n".join(rows), encoding="utf-8")
+
+async def video_command(update, context):
+    """One-command workflow: analyze the collected photos, narrate, then render."""
+    uid = update.effective_user.id
+    s = session(uid)
+    if uid in ACTIVE_JOBS:
+        await reply(update, "⏳ Une création est déjà en cours pour ton compte.")
+        return
+    if not s["photos"]:
+        await reply(update, "📸 Envoie d’abord tes photos (jusqu’à 30, dans l’ordre), puis tape /video.")
+        return
+    if not GEMINI_KEY:
+        await reply(update, "La création automatique nécessite GEMINI_API_KEY dans les variables de l’hébergeur.")
+        return
+    s["script"] = ""
+    await ai_script(update, context, create_after=True)
+
 
 async def on_video_choice(update, context):
     query = update.callback_query
@@ -570,6 +588,7 @@ async def post_init(app):
     db_init()
     commands = [
         ("start", "Ouvrir le menu"), ("aide", "Afficher l’aide"),
+        ("video", "Créer automatiquement une vidéo depuis les photos"),
         ("texte", "Ajouter une narration"), ("ia", "Analyser les images"),
         ("creer", "Créer une vidéo"), ("edit", "Modifier une vidéo"),
         ("pdf", "Créer un chapitre manga PDF"), ("qualite", "Changer la qualité"),
@@ -588,6 +607,7 @@ def main():
     app = Application.builder().token(TOKEN).post_init(post_init).build()
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler("aide", help_cmd))
+    app.add_handler(CommandHandler("video", video_command))
     app.add_handler(CommandHandler("texte", set_script))
     app.add_handler(CommandHandler("ia", ai_script))
     app.add_handler(CommandHandler("creer", create_video))
