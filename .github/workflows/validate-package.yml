@@ -3,6 +3,8 @@ name: Validate and package bot
 on:
   push:
     branches: [main]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -23,18 +25,22 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
       - name: Check Python syntax
-        run: python -m py_compile bot.py
+        run: python -m py_compile bot.py supabase_backend.py
       - name: Check Docker build
         run: docker build -t anime-revolution-ai:ci .
       - name: Package deployment files
         run: |
           mkdir -p dist
-          cp bot.py requirements.txt Dockerfile README.md dist/
+          cp bot.py supabase_backend.py requirements.txt Dockerfile README.md SUPABASE_SETUP.md dist/
           cat > dist/.env.example <<'EOF'
           TELEGRAM_BOT_TOKEN=
           GEMINI_API_KEY=
           GEMINI_MODEL=gemini-2.5-flash
           DATA_DIR=/app/data
+          SUPABASE_URL=
+          SUPABASE_SERVICE_ROLE_KEY=
+          SUPABASE_INPUT_BUCKET=anime-inputs
+          SUPABASE_OUTPUT_BUCKET=anime-outputs
           MAX_PHOTOS=30
           MAX_MEDIA_MB=45
           DEFAULT_QUALITY=720
