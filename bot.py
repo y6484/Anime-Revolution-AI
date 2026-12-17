@@ -573,12 +573,33 @@ async def create_video(update, context):
         subtitle_file = work / "captions.ass"
         make_ass(s["script"], duration(voice), subtitle_file)
         subtitle_filter = "ass=" + str(subtitle_file).replace("\\", "/").replace(":", "\\:")
-        args = ["ffmpeg","-y","-threads","1","-filter_threads","1","-i",str(joined),"-i",str(voice)]
-        if s["music"] and Path(s["music"]).exists():
-            args += ["-i",str(s["music"])]
-            args += ["-filter_complex","[1:a]volume=1.0[v];[2:a]volume=0.12[m];[v][m]amix=inputs=2:duration=first[a]","-map","0:v","-map","[a]"]
-        else:
-            args += ["-map","0:v","-map","1:a"]
+        # Musique instrumentale d'ambiance originale générée localement.
+        # La narration reste la piste principale, sans modification de voix.
+        music_path = s["music"] if s["music"] and Path(s["music"]).exists() else work / "ambient_music.wav"
+        if music_path == work / "ambient_music.wav":
+            music_seconds = max(1.0, duration(voice))
+            fade_start = max(0.0, music_seconds - 2.0)
+            music_expr = (
+                "0.18*(sin(2*PI*220*t)+0.70*sin(2*PI*261.63*t)+"
+                "0.50*sin(2*PI*329.63*t)+0.28*sin(2*PI*392*t))*"
+                "(0.82+0.18*sin(2*PI*0.10*t))"
+            )
+            music_src = f"aevalsrc={music_expr}:s=44100:d={music_seconds:.3f}"
+            music_cmd = [
+                "ffmpeg","-y","-threads","1","-f","lavfi","-i",music_src,
+                "-af",f"lowpass=f=1800,volume=0.10,afade=t=out:st={fade_start:.3f}:d=2",
+                "-c:a","pcm_s16le",str(music_path)
+            ]
+            made = await asyncio.create_subprocess_exec(*music_cmd,stdout=asyncio.subprocess.DEVNULL,stderr=asyncio.subprocess.PIPE)
+            _, music_err = await made.communicate()
+            if made.returncode:
+                raise RuntimeError("Génération de la musique impossible : " + music_err.decode(errors="ignore")[-350:])
+        args = ["ffmpeg","-y","-threads","1","-filter_threads","1","-i",str(joined),"-i",str(voice),"-stream_loop","-1","-i",str(music_path)]
+        args += [
+            "-filter_complex",
+            "[1:a]anull[voice];[2:a]volume=0.12[music];[voice][music]amix=inputs=2:duration=first:dropout_transition=0[a]",
+            "-map","0:v","-map","[a]"
+        ]
         args += ["-vf", subtitle_filter,"-r","30","-shortest","-c:v","libx264","-preset","ultrafast","-crf","29","-pix_fmt","yuv420p","-c:a","aac","-b:a","96k","-movflags","+faststart",str(output)]
         p = await asyncio.create_subprocess_exec(*args,stdout=asyncio.subprocess.DEVNULL,stderr=asyncio.subprocess.PIPE)
         _, err = await p.communicate()
