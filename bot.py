@@ -431,30 +431,29 @@ async def make_voice(text, output, voice):
     if not GEMINI_KEY:
         raise RuntimeError("GEMINI_API_KEY est manquante : impossible de générer la narration.")
     selected = "Kore" if voice == "female" else "Alnilam"
+    style = (
+        "Narration en français de France, voix masculine adulte, grave, claire et naturelle, "
+        "diction précise, rythme dynamique de narrateur de documentaire anime. "
+        "Lire uniquement le texte fourni."
+        if voice != "female"
+        else "Narration en français de France, voix féminine adulte, claire et naturelle. "
+             "Lire uniquement le texte fourni."
+    )
     payload = {
-        "model": os.getenv("GEMINI_TTS_MODEL", "gemini-3.8-flash-tts"),
-        "input": [{
-            "type": "user_input",
-            "content": [{
-                "type": "text",
-                "text": text,
-                "annotations": [{
-                    "type": "speech_metadata",
-                    "style": (
-                        "Narration en français de France, voix masculine adulte, "
-                        "grave, claire et naturelle, diction précise, rythme dynamique "
-                        "de narrateur de documentaire anime."
-                        if voice != "female"
-                        else "Narration en français de France, voix féminine adulte, claire et naturelle."
-                    )
-                }]
-            }]
-        }],
-        "response_format": {"type": "audio"},
-        "generation_config": {"speech_config": [{"voice": selected}]}
+        "contents": [{"parts": [{"text": style + "\\n\\n" + text}]}],
+        "generationConfig": {
+            "responseModalities": ["AUDIO"],
+            "speechConfig": {
+                "voiceConfig": {
+                    "prebuiltVoiceConfig": {"voiceName": selected}
+                }
+            }
+        }
     }
     req = urllib.request.Request(
-        "https://generativelanguage.googleapis.com/v1beta/interactions",
+        "https://generativelanguage.googleapis.com/v1beta/models/"
+        + os.getenv("GEMINI_TTS_MODEL", "gemini-3.8-flash-tts")
+        + ":generateContent",
         data=json.dumps(payload).encode("utf-8"),
         headers={
             "Content-Type": "application/json",
@@ -476,13 +475,12 @@ async def make_voice(text, output, voice):
             raise RuntimeError(f"Gemini TTS HTTP {exc.code}: {str(detail)[:450]}") from exc
 
     result = await asyncio.to_thread(synthesize)
-    audio = (result.get("output_audio") or {}).get("data")
-    if not audio:
-        raise RuntimeError("Gemini TTS n'a renvoyé aucun fichier audio.")
     try:
+        audio = result["candidates"][0]["content"]["parts"][0]["inlineData"]["data"]
         audio_bytes = base64.b64decode(audio, validate=True)
     except Exception as exc:
-        raise RuntimeError("Réponse audio Gemini invalide (base64).") from exc
+        message = (result.get("error") or {}).get("message") or "aucune donnée audio dans candidates[0].content.parts"
+        raise RuntimeError(f"Réponse audio Gemini invalide : {str(message)[:350]}") from exc
     if len(audio_bytes) < 1000:
         raise RuntimeError("Le fichier audio Gemini est vide ou incomplet.")
     output.write_bytes(audio_bytes)
