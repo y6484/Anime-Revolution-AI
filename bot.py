@@ -606,7 +606,15 @@ def main():
     app.add_handler(MessageHandler(filters.AUDIO | filters.VOICE, receive_audio))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, receive_text))
     print("Anime Révolution AI V3 démarré.")
-    app.run_polling(drop_pending_updates=True)
+    # Python 3.14 no longer creates a default event loop implicitly.
+    # python-telegram-bot 21.10 expects one when run_polling() starts.
+    loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(loop)
+    try:
+        app.run_polling(drop_pending_updates=True)
+    finally:
+        if not loop.is_closed():
+            loop.close()
 
 if __name__ == "__main__":
     main()
