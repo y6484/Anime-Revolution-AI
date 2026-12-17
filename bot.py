@@ -330,33 +330,44 @@ async def ai_script(update, context, automatic=False, create_after=False):
     except Exception as e:
         await status.edit_text(f"Erreur IA : {type(e).__name__} — {str(e)[:300]}")
 
-def make_srt(script, total_seconds, output):
-    import re, textwrap
-    sentences = [x.strip() for x in re.split(r'(?<=[.!?…])\s+', script) if x.strip()]
-    chunks = []
-    for sentence in sentences:
-        wrapped = textwrap.wrap(sentence, width=27, break_long_words=False, break_on_hyphens=False)
-        if not wrapped:
-            wrapped = [sentence]
-        for pos in range(0, len(wrapped), 2):
-            chunks.append("\n".join(wrapped[pos:pos+2]))
-    if not chunks:
-        chunks = [script.strip()[:68]]
-    weights = [max(1, len(x.replace("\n", " ").split())) for x in chunks]
-    total_weight = sum(weights)
+def make_ass(script, total_seconds, output):
+    """Karaoke léger : groupes de trois mots, surlignage approximatif."""
+    import re
+    words = re.findall(r"\S+", script.upper()) or ["ANIME REVOLUTION"]
+    groups = [words[i:i+3] for i in range(0, len(words), 3)]
+    total_weight = sum(len(group) for group in groups)
     cursor = 0.0
-    rows = []
+
     def stamp(value):
-        ms = int(max(0, value) * 1000)
-        h, ms = divmod(ms, 3600000)
-        m, ms = divmod(ms, 60000)
-        sec, ms = divmod(ms, 1000)
-        return f"{h:02d}:{m:02d}:{sec:02d},{ms:03d}"
-    for index, (line, weight) in enumerate(zip(chunks, weights), 1):
+        cs = int(max(0, value) * 100)
+        h, cs = divmod(cs, 360000)
+        m, cs = divmod(cs, 6000)
+        sec, cs = divmod(cs, 100)
+        return f"{h}:{m:02d}:{sec:02d}.{cs:02d}"
+
+    header = """[Script Info]
+ScriptType: v4.00+
+PlayResX: 720
+PlayResY: 1280
+WrapStyle: 2
+ScaledBorderAndShadow: yes
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,DejaVu Sans,39,&H00FFFFFF,&H0000E6FF,&H00000000,&H78000000,-1,0,0,0,100,100,0,0,1,2.5,1,2,40,40,500,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+"""
+    rows = []
+    for group in groups:
         start = cursor
-        cursor += total_seconds * weight / total_weight
-        rows.append(f"{index}\n{stamp(start)} --> {stamp(min(total_seconds, cursor))}\n{line}\n")
-    output.write_text("\n".join(rows), encoding="utf-8")
+        span = total_seconds * len(group) / max(1, total_weight)
+        cursor += span
+        word_span = max(0.08, span / len(group))
+        karaoke = [f"{{\\kf{max(1, int(word_span * 100))}}}{word}" for word in group]
+        rows.append(f"Dialogue: 0,{stamp(start)},{stamp(min(total_seconds, cursor))},Default,,0,0,0,,{' '.join(karaoke)}")
+    output.write_text(header + "\n".join(rows) + "\n", encoding="utf-8")
 
 async def video_command(update, context):
     """One-command workflow: analyze the collected photos, narrate, then render."""
@@ -518,9 +529,8 @@ async def create_video(update, context):
         await make_voice(s["script"], voice, s["voice"])
         inputs = []
         clips = []
-        target_w, target_h = (1280,720) if s["quality"] == "720" else (1920,1080)
-        if not s["videos"]:
-            target_w, target_h = (720,1280) if s["quality"] == "720" else (1080,1920)
+        # Export vertical dans tous les cas, même avec des vidéos sources.
+        target_w, target_h = (720,1280) if s["quality"] == "720" else (1080,1920)
         media = s["photos"] + s["videos"]
         per = max(2.5, min(12.0, duration(voice) / max(1,len(media))))
         for i, src in enumerate(media):
@@ -528,7 +538,7 @@ async def create_video(update, context):
             clip = work / f"part_{i:03d}.mp4"
             if src.suffix.lower() in {".mp4",".mov",".mkv",".webm"}:
                 vf = f"scale={target_w}:{target_h}:force_original_aspect_ratio=decrease,pad={target_w}:{target_h}:(ow-iw)/2:(oh-ih)/2,setsar=1"
-                cmd = ["ffmpeg","-y","-threads","1","-filter_threads","1","-i",str(src),"-t",str(per),"-vf",vf,"-an","-r","24","-c:v","libx264","-preset","ultrafast","-crf","30","-pix_fmt","yuv420p",str(clip)]
+                cmd = ["ffmpeg","-y","-threads","1","-filter_threads","1","-i",str(src),"-t",str(per),"-vf",vf,"-an","-r","30","-c:v","libx264","-preset","ultrafast","-crf","30","-pix_fmt","yuv420p",str(clip)]
             else:
                 # Ken-Burns plus marqué : gros plans lisibles et déplacements doux.
                 # Alternance rapproché, recul et panoramique pour mieux suivre les cases.
@@ -546,7 +556,7 @@ async def create_video(update, context):
                     pan_x = "iw/2-(iw/zoom/2)+sin(on/70)*iw*0.045"
                     pan_y = "ih/2-(ih/zoom/2)+cos(on/95)*ih*0.03"
                 vf = f"scale={target_w}:{target_h}:force_original_aspect_ratio=increase,crop={target_w}:{target_h},zoompan=z='{zoom_expr}':x='{pan_x}':y='{pan_y}':d=1:s={target_w}x{target_h}:fps=24,setsar=1,format=yuv420p"
-                cmd = ["ffmpeg","-y","-threads","1","-filter_threads","1","-loop","1","-framerate","24","-i",str(src),"-t",str(per),"-vf",vf,"-an","-r","24","-c:v","libx264","-preset","ultrafast","-crf","30","-pix_fmt","yuv420p",str(clip)]
+                cmd = ["ffmpeg","-y","-threads","1","-filter_threads","1","-loop","1","-framerate","30","-i",str(src),"-t",str(per),"-vf",vf,"-an","-r","30","-c:v","libx264","-preset","ultrafast","-crf","30","-pix_fmt","yuv420p",str(clip)]
             proc = await asyncio.create_subprocess_exec(*cmd,stdout=asyncio.subprocess.DEVNULL,stderr=asyncio.subprocess.PIPE)
             _, err = await proc.communicate()
             if proc.returncode:
@@ -563,9 +573,9 @@ async def create_video(update, context):
             raise RuntimeError(err.decode(errors="ignore")[-500:])
         stage = "préparation des sous-titres et de la vidéo finale"
         output = work / "anime_revolution_v3.mp4"
-        subtitle_file = work / "captions.srt"
-        make_srt(s["script"], duration(voice), subtitle_file)
-        subtitle_filter = "subtitles=" + str(subtitle_file).replace("\\", "/").replace(":", "\\:")
+        subtitle_file = work / "captions.ass"
+        make_ass(s["script"], duration(voice), subtitle_file)
+        subtitle_filter = "ass=" + str(subtitle_file).replace("\\", "/").replace(":", "\\:")
         args = ["ffmpeg","-y","-threads","1","-filter_threads","1","-i",str(joined),"-i",str(voice)]
         if s["music"] and Path(s["music"]).exists():
             args += ["-i",str(s["music"])]
