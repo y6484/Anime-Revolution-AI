@@ -32,16 +32,20 @@ ACTIVE_JOBS = set()
 PHOTO_ANALYSIS_TASKS = {}
 AUTO_ANALYSIS_DELAY = float(os.getenv("AUTO_ANALYSIS_DELAY", "5"))
 
-KEYBOARD = ReplyKeyboardMarkup(
-    [["🤖 ANALYSE IA", "✍️ NARRATION"],
-     ["🎙️ VOIX", "🎵 MUSIQUE"],
-     ["📸 MES MÉDIAS", "🎬 CRÉER VIDÉO"],
-     ["✂️ ÉDITER VIDÉO", "📖 CRÉER MANGA PDF"],
-     ["⚙️ QUALITÉ", "📁 MES PROJETS"],
-     ["♻️ RÉINITIALISER"],
-     ["🔄 VERSION", "❓ AIDE"]],
-    resize_keyboard=True, is_persistent=True, input_field_placeholder="Choisis une action…"
-)
+KEYBOARD = InlineKeyboardMarkup([
+    [InlineKeyboardButton("🌐 DASHBOARD", callback_data="dash_home")],
+    [InlineKeyboardButton("🧊 OVERVIEW", callback_data="dash_overview"), InlineKeyboardButton("💎 VIP CLUB", callback_data="dash_vip")],
+    [InlineKeyboardButton("🎁 DAILY REWARD", callback_data="dash_reward"), InlineKeyboardButton("🎮 GAMES", callback_data="dash_games")],
+    [InlineKeyboardButton("🚀 CREATE PANEL", callback_data="dash_create"), InlineKeyboardButton("📦 MY PROJECTS", callback_data="dash_projects")],
+    [InlineKeyboardButton("👛 MY WALLET", callback_data="dash_wallet"), InlineKeyboardButton("💳 BUY CREDITS", callback_data="dash_credits")],
+    [InlineKeyboardButton("🏷️ REDEEM", callback_data="dash_redeem"), InlineKeyboardButton("🎁 REFERRALS", callback_data="dash_referrals")],
+    [InlineKeyboardButton("🤖 ANALYSE IA", callback_data="dash_ai"), InlineKeyboardButton("✍️ NARRATION", callback_data="dash_script")],
+    [InlineKeyboardButton("🎙️ VOIX", callback_data="dash_voice"), InlineKeyboardButton("🎵 MUSIQUE", callback_data="dash_music")],
+    [InlineKeyboardButton("📸 MES MÉDIAS", callback_data="dash_media"), InlineKeyboardButton("🎬 CRÉER VIDÉO", callback_data="dash_video")],
+    [InlineKeyboardButton("✂️ ÉDITER VIDÉO", callback_data="dash_edit"), InlineKeyboardButton("📖 MANGA PDF", callback_data="dash_pdf")],
+    [InlineKeyboardButton("⚙️ QUALITÉ", callback_data="dash_quality"), InlineKeyboardButton("❓ AIDE", callback_data="dash_help")],
+    [InlineKeyboardButton("♻️ RÉINITIALISER", callback_data="dash_reset"), InlineKeyboardButton("🔄 VERSION", callback_data="dash_version")]
+])
 
 def db_init():
     with sqlite3.connect(DB) as con:
@@ -643,6 +647,7 @@ def main():
     app.add_handler(CommandHandler("reset", reset))
     app.add_handler(CommandHandler("version", version))
     app.add_handler(CallbackQueryHandler(on_video_choice, pattern="^(make_video|edit_story)$"))
+    app.add_handler(CallbackQueryHandler(dashboard_action, pattern="^dash_"))
     app.add_handler(MessageHandler(filters.PHOTO, receive_photo))
     app.add_handler(MessageHandler(filters.VIDEO | filters.Document.VIDEO, receive_video))
     app.add_handler(MessageHandler(filters.AUDIO | filters.VOICE, receive_audio))
