@@ -31,14 +31,18 @@ def _request(method, path, *, body=None, headers=None, timeout=60):
         raise SupabaseNotConfigured(
             "Définis SUPABASE_URL et SUPABASE_SERVICE_ROLE_KEY dans les secrets de l'hébergeur."
         )
+    # Keep file-like upload bodies streaming: never read a large video/PDF
+    # entirely into RAM on the 2 GB bot host.
+    is_stream = body is not None and hasattr(body, "read")
     data = None if body is None else (
-        body if isinstance(body, bytes) else json.dumps(body).encode("utf-8")
+        body if isinstance(body, (bytes,)) or is_stream
+        else json.dumps(body).encode("utf-8")
     )
     request_headers = {
         "apikey": SUPABASE_SERVICE_ROLE_KEY,
         "Authorization": "Bearer " + SUPABASE_SERVICE_ROLE_KEY,
     }
-    if data is not None and not isinstance(body, bytes):
+    if data is not None and not isinstance(body, bytes) and not is_stream:
         request_headers["Content-Type"] = "application/json"
     if headers:
         request_headers.update(headers)
@@ -64,13 +68,19 @@ def upload_media(telegram_user_id, file_path, *, role="input", project_id=None):
     mime = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
     object_path = f"{int(telegram_user_id)}/{uuid.uuid4().hex}_{path.name}"
     encoded_path = urllib.parse.quote(object_path, safe="/")
-    _request(
-        "POST",
-        f"/storage/v1/object/{urllib.parse.quote(bucket, safe='')}/{encoded_path}",
-        body=path.read_bytes(),
-        headers={"Content-Type": mime, "x-upsert": "false"},
-        timeout=180,
-    )
+    file_size = path.stat().st_size
+    with path.open("rb") as media_file:
+        _request(
+            "POST",
+            f"/storage/v1/object/{urllib.parse.quote(bucket, safe='')}/{encoded_path}",
+            body=media_file,
+            headers={
+                "Content-Type": mime,
+                "Content-Length": str(file_size),
+                "x-upsert": "false",
+            },
+            timeout=180,
+        )
 
     _request(
         "POST",
@@ -94,9 +104,9 @@ def upload_media(telegram_user_id, file_path, *, role="input", project_id=None):
             ),
             "role": role,
             "mime_type": mime,
-            "size_bytes": path.stat().st_size,
+            "size_bytes": file_size,
             "metadata": {"original_name": path.name},
         },
         headers={"Prefer": "return=minimal"},
     )
-    return {"bucket": bucket, "object_path": object_path, "size_bytes": path.stat().st_size}
+    return {"bucket": bucket, "object_path": object_path, "size_bytes": file_size}
