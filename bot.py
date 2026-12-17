@@ -537,7 +537,7 @@ async def create_video(update, context):
             stage = f"encodage du média {i+1}/{len(media)}"
             clip = work / f"part_{i:03d}.mp4"
             if src.suffix.lower() in {".mp4",".mov",".mkv",".webm"}:
-                vf = f"scale={target_w}:{target_h}:force_original_aspect_ratio=decrease,pad={target_w}:{target_h}:(ow-iw)/2:(oh-ih)/2,setsar=1"
+                vf = f"scale={target_w}:{target_h}:force_original_aspect_ratio=increase,crop={target_w}:{target_h},setsar=1"
                 cmd = ["ffmpeg","-y","-threads","1","-filter_threads","1","-i",str(src),"-t",str(per),"-vf",vf,"-an","-r","30","-c:v","libx264","-preset","ultrafast","-crf","30","-pix_fmt","yuv420p",str(clip)]
             else:
                 # Ken-Burns plus marqué : gros plans lisibles et déplacements doux.
@@ -555,7 +555,7 @@ async def create_video(update, context):
                     zoom_expr = "min(zoom+0.0012,1.18)"
                     pan_x = "iw/2-(iw/zoom/2)+sin(on/70)*iw*0.045"
                     pan_y = "ih/2-(ih/zoom/2)+cos(on/95)*ih*0.03"
-                vf = f"scale={target_w}:{target_h}:force_original_aspect_ratio=increase,crop={target_w}:{target_h},zoompan=z='{zoom_expr}':x='{pan_x}':y='{pan_y}':d=1:s={target_w}x{target_h}:fps=24,setsar=1,format=yuv420p"
+                vf = f"scale={target_w}:{target_h}:force_original_aspect_ratio=increase,crop={target_w}:{target_h},zoompan=z='{zoom_expr}':x='{pan_x}':y='{pan_y}':d=1:s={target_w}x{target_h}:fps=30,setsar=1,format=yuv420p"
                 cmd = ["ffmpeg","-y","-threads","1","-filter_threads","1","-loop","1","-framerate","30","-i",str(src),"-t",str(per),"-vf",vf,"-an","-r","30","-c:v","libx264","-preset","ultrafast","-crf","30","-pix_fmt","yuv420p",str(clip)]
             proc = await asyncio.create_subprocess_exec(*cmd,stdout=asyncio.subprocess.DEVNULL,stderr=asyncio.subprocess.PIPE)
             _, err = await proc.communicate()
@@ -582,7 +582,7 @@ async def create_video(update, context):
             args += ["-filter_complex","[1:a]volume=1.0[v];[2:a]volume=0.12[m];[v][m]amix=inputs=2:duration=first[a]","-map","0:v","-map","[a]"]
         else:
             args += ["-map","0:v","-map","1:a"]
-        args += ["-vf", subtitle_filter + ":force_style='FontName=DejaVu Sans,FontSize=20,Bold=1,PrimaryColour=&H00FFFFFF,OutlineColour=&H00101018,BorderStyle=1,BackColour=&H99000000,Outline=1.5,Shadow=0,Alignment=2,MarginL=54,MarginR=54,MarginV=70'","-shortest","-c:v","libx264","-preset","ultrafast","-crf","29","-pix_fmt","yuv420p","-c:a","aac","-b:a","96k","-movflags","+faststart",str(output)]
+        args += ["-vf", subtitle_filter,"-r","30","-shortest","-c:v","libx264","-preset","ultrafast","-crf","29","-pix_fmt","yuv420p","-c:a","aac","-b:a","96k","-movflags","+faststart",str(output)]
         p = await asyncio.create_subprocess_exec(*args,stdout=asyncio.subprocess.DEVNULL,stderr=asyncio.subprocess.PIPE)
         _, err = await p.communicate()
         if p.returncode:
