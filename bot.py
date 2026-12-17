@@ -85,7 +85,13 @@ async def reply(update, text):
     await update.effective_message.reply_text(text, reply_markup=KEYBOARD)
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await reply(update, "🎬 ANIME RÉVOLUTION AI — V3.3\n\nEnvoie jusqu’à 30 photos dans l’ordre, puis tape /video. Le bot analyse les images, écrit une narration française, génère la voix, ajoute les sous-titres et assemble automatiquement la vidéo MP4.\n\nVoix masculine sélectionnée par défaut. Musique facultative. 720p conseillé sur un serveur de 2 Go RAM.")
+    await update.effective_message.reply_text(
+        "🎬 ANIME RÉVOLUTION AI\\n\\nTon studio de création : choisis une fonction ci-dessous. Pour créer une vidéo automatiquement, envoie jusqu’à 30 photos dans l’ordre puis appuie sur CRÉER VIDÉO.",
+        reply_markup=KEYBOARD
+    )
+
+async def dashboard(update, context):
+    await update.effective_message.reply_text("🌐 ANIME RÉVOLUTION AI — DASHBOARD\\nChoisis une fonctionnalité :", reply_markup=KEYBOARD)
 
 async def help_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await reply(update, "Commande principale : envoie jusqu’à 30 photos dans l’ordre, puis tape /video pour créer automatiquement la vidéo avec narration française, voix, sous-titres et montage.\n\nAutres commandes : /start /ia /texte /creer /edit /pdf /qualite /voix /musique /medias /projets /reset /version. Utilise uniquement des médias dont tu as les droits.")
@@ -326,18 +332,17 @@ async def ai_script(update, context, automatic=False, create_after=False):
 
 def make_srt(script, total_seconds, output):
     import re, textwrap
-    sentences = [x.strip() for x in re.split(r'(?<=[.!?…])\s+', script) if x.strip()]
+    sentences = [x.strip() for x in re.split(r'(?<=[.!?…])\\s+', script) if x.strip()]
     chunks = []
     for sentence in sentences:
-        # Keep each subtitle compact: at most two short lines.
         wrapped = textwrap.wrap(sentence, width=34, break_long_words=False, break_on_hyphens=False)
         if not wrapped:
             wrapped = [sentence]
         for pos in range(0, len(wrapped), 2):
-            chunks.append("\\N".join(wrapped[pos:pos+2]))
+            chunks.append("\\n".join(wrapped[pos:pos+2]))
     if not chunks:
         chunks = [script.strip()[:68]]
-    weights = [max(1, len(x.replace("\\N", " "))) for x in chunks]
+    weights = [max(1, len(x.replace("\\n", " "))) for x in chunks]
     total_weight = sum(weights)
     cursor = 0.0
     rows = []
@@ -449,8 +454,7 @@ async def create_video(update, context):
                 cmd = ["ffmpeg","-y","-threads","1","-filter_threads","1","-i",str(src),"-t",str(per),"-vf",vf,"-an","-r","24","-c:v","libx264","-preset","ultrafast","-crf","30","-pix_fmt","yuv420p",str(clip)]
             else:
                 # Gentle Ken-Burns motion: slow zoom plus slight pan, with one FFmpeg thread for 2-GB hosts.
-                frames = max(24, int(per * 24))
-                vf = f"scale={target_w}:{target_h}:force_original_aspect_ratio=increase,crop={target_w}:{target_h},zoompan=z='min(zoom+0.00035,1.045)':x='iw/2-(iw/zoom/2)+sin(on/90)*iw*0.012':y='ih/2-(ih/zoom/2)+cos(on/110)*ih*0.010':d={frames}:s={target_w}x{target_h}:fps=24,setsar=1,format=yuv420p"
+                vf = f"scale={target_w}:{target_h}:force_original_aspect_ratio=increase,crop={target_w}:{target_h},zoompan=z='min(zoom+0.00035,1.045)':x='iw/2-(iw/zoom/2)+sin(on/90)*iw*0.012':y='ih/2-(ih/zoom/2)+cos(on/110)*ih*0.010':d=1:s={target_w}x{target_h}:fps=24,setsar=1,format=yuv420p"
                 cmd = ["ffmpeg","-y","-threads","1","-filter_threads","1","-loop","1","-framerate","24","-i",str(src),"-t",str(per),"-vf",vf,"-an","-r","24","-c:v","libx264","-preset","ultrafast","-crf","30","-pix_fmt","yuv420p",str(clip)]
             proc = await asyncio.create_subprocess_exec(*cmd,stdout=asyncio.subprocess.DEVNULL,stderr=asyncio.subprocess.PIPE)
             _, err = await proc.communicate()
