@@ -442,16 +442,13 @@ async def make_voice(text, output, voice):
     if not GEMINI_KEY:
         raise RuntimeError("GEMINI_API_KEY est manquante : impossible de générer la narration.")
     selected = "Kore" if voice == "female" else "Alnilam"
-    style = (
-        "Narration en français de France, voix masculine adulte, grave, claire et naturelle, "
-        "diction précise, rythme dynamique de narrateur de documentaire anime. "
-        "Lire uniquement le texte fourni."
-        if voice != "female"
-        else "Narration en français de France, voix féminine adulte, claire et naturelle. "
-             "Lire uniquement le texte fourni."
-    )
+    # Ne jamais ajouter les consignes de voix au texte : Gemini pourrait les prononcer.
+    # Le timbre est choisi uniquement avec voiceName (Alnilam/Kore).
+    narration = (text or "").strip()
+    if not narration:
+        raise RuntimeError("La narration est vide : impossible de générer la voix.")
     payload = {
-        "contents": [{"parts": [{"text": style + "\\n\\n" + text}]}],
+        "contents": [{"parts": [{"text": narration}]}],
         "generationConfig": {
             "responseModalities": ["AUDIO"],
             "speechConfig": {
