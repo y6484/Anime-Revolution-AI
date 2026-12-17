@@ -82,7 +82,7 @@ async def mirror_to_supabase(uid, path, role="input"):
 
 
 async def reply(update, text):
-    await update.effective_message.reply_text(text, reply_markup=KEYBOARD)
+    await update.effective_message.reply_text(text)
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.effective_message.reply_text(
@@ -380,7 +380,10 @@ async def dashboard_action(update, context):
     await query.answer()
     action = query.data
     if action == "dash_home":
-        await query.message.reply_text("🌐 ANIME RÉVOLUTION AI — DASHBOARD", reply_markup=KEYBOARD)
+        await query.message.edit_text(
+            "🌐 ANIME RÉVOLUTION AI — DASHBOARD\\nChoisis une fonctionnalité :",
+            reply_markup=KEYBOARD
+        )
         return
     if action == "dash_overview":
         s = session(update.effective_user.id)
