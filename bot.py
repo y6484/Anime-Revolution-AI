@@ -427,31 +427,68 @@ async def on_video_choice(update, context):
     await create_video(update, context)
 
 async def make_voice(text, output, voice):
-    selected = VOICE_FEMALE if voice == "female" else VOICE_MALE
-    # Use the explicitly selected Edge neural voice; never silently substitute a female voice.
+    """Generate narration with Gemini 3.8 TTS; output is a WAV file."""
+    if not GEMINI_KEY:
+        raise RuntimeError("GEMINI_API_KEY est manquante : impossible de générer la narration.")
+    selected = "Kore" if voice == "female" else "Alnilam"
+    payload = {
+        "model": os.getenv("GEMINI_TTS_MODEL", "gemini-3.8-flash-tts"),
+        "input": [{
+            "type": "user_input",
+            "content": [{
+                "type": "text",
+                "text": text,
+                "annotations": [{
+                    "type": "speech_metadata",
+                    "style": (
+                        "Narration en français de France, voix masculine adulte, "
+                        "grave, claire et naturelle, diction précise, rythme dynamique "
+                        "de narrateur de documentaire anime."
+                        if voice != "female"
+                        else "Narration en français de France, voix féminine adulte, claire et naturelle."
+                    )
+                }]
+            }]
+        }],
+        "response_format": {"type": "audio"},
+        "generation_config": {"speech_config": [{"voice": selected}]}
+    }
+    req = urllib.request.Request(
+        "https://generativelanguage.googleapis.com/v1beta/interactions",
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "Content-Type": "application/json",
+            "x-goog-api-key": GEMINI_KEY
+        },
+        method="POST"
+    )
+
+    def synthesize():
+        try:
+            with urllib.request.urlopen(req, timeout=180) as response:
+                return json.loads(response.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            raw = exc.read().decode("utf-8", errors="replace")
+            try:
+                detail = json.loads(raw).get("error", {}).get("message", raw)
+            except Exception:
+                detail = raw
+            raise RuntimeError(f"Gemini TTS HTTP {exc.code}: {str(detail)[:450]}") from exc
+
+    result = await asyncio.to_thread(synthesize)
+    audio = (result.get("output_audio") or {}).get("data")
+    if not audio:
+        raise RuntimeError("Gemini TTS n'a renvoyé aucun fichier audio.")
     try:
-        import edge_tts
-        await edge_tts.Communicate(text, selected).save(str(output))
-        if output.exists() and output.stat().st_size > 1000:
-            return
+        audio_bytes = base64.b64decode(audio, validate=True)
     except Exception as exc:
-        print(f"[TTS] Edge voice {selected} unavailable: {type(exc).__name__}: {exc}", flush=True)
-        output.unlink(missing_ok=True)
-    # Offline fallback: select a masculine French eSpeak variant.
-    wav = output.with_suffix(".wav")
-    try:
-        proc = await asyncio.create_subprocess_exec("espeak-ng", "-v", "fr+m3", "-s", "142", "-w", str(wav), text)
-        _, err = await proc.communicate()
-        if proc.returncode == 0 and wav.exists() and wav.stat().st_size:
-            proc = await asyncio.create_subprocess_exec("ffmpeg","-y","-threads","1","-i",str(wav),"-codec:a","libmp3lame",str(output),stdout=asyncio.subprocess.DEVNULL,stderr=asyncio.subprocess.PIPE)
-            _, err = await proc.communicate()
-            wav.unlink(missing_ok=True)
-            if proc.returncode == 0 and output.exists() and output.stat().st_size:
-                return
-    except Exception as exc:
-        print(f"[TTS] eSpeak male fallback failed: {type(exc).__name__}: {exc}", flush=True)
-    wav.unlink(missing_ok=True)
-    raise RuntimeError("Voix masculine indisponible : Edge Henri et le secours eSpeak fr+m3 ont échoué. Aucune voix féminine de remplacement n'a été utilisée.")
+        raise RuntimeError("Réponse audio Gemini invalide (base64).") from exc
+    if len(audio_bytes) < 1000:
+        raise RuntimeError("Le fichier audio Gemini est vide ou incomplet.")
+    output.write_bytes(audio_bytes)
+    if not output.exists() or output.stat().st_size < 1000:
+        raise RuntimeError("Impossible d'enregistrer la narration Gemini.")
+    print(f"[TTS] Gemini voice={selected}, WAV={output.stat().st_size} bytes", flush=True)
 
 def duration(path):
     out = run("ffprobe","-v","error","-show_entries","format=duration","-of","csv=p=0",str(path))
@@ -478,7 +515,7 @@ async def create_video(update, context):
         # ou si la création du dossier temporaire échoue.
         status = await update.effective_message.reply_text("⏳ Création en cours… une seule tâche à la fois pour protéger les 2 Go de RAM.")
         work = Path(tempfile.mkdtemp(prefix="animev3_"))
-        voice = work / "voice.mp3"
+        voice = work / "voice.wav"
         stage = "génération de la voix"
         await make_voice(s["script"], voice, s["voice"])
         inputs = []
