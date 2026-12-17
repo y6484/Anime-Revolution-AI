@@ -35,7 +35,8 @@ def _request(method, path, *, body=None, headers=None, timeout=60):
     # entirely into RAM on the 2 GB bot host.
     is_stream = body is not None and hasattr(body, "read")
     data = None if body is None else (
-        body if isinstance(body, (bytes,)) or is_stream
+        iter(lambda: body.read(1024 * 1024), b"") if is_stream
+        else body if isinstance(body, bytes)
         else json.dumps(body).encode("utf-8")
     )
     request_headers = {
