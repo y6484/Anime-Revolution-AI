@@ -531,7 +531,8 @@ async def create_video(update, context):
         media = s["photos"] + s["videos"]
         # La durée de chaque case suit la durée de la narration répartie entre les médias.
         # On garde la narration entière : environ 2,3 s par case avec 30 images / 70 s de voix.
-        per = max(1.5, min(12.0, duration(voice) / max(1, len(media))))
+        voice_seconds = duration(voice)
+        per = max(0.1, voice_seconds / max(1, len(media)))
         for i, src in enumerate(media):
             stage = f"encodage du média {i+1}/{len(media)}"
             clip = work / f"part_{i:03d}.mp4"
@@ -571,7 +572,7 @@ async def create_video(update, context):
         stage = "préparation des sous-titres et de la vidéo finale"
         output = work / "anime_revolution_v3.mp4"
         subtitle_file = work / "captions.ass"
-        make_ass(s["script"], duration(voice), subtitle_file)
+        make_ass(s["script"], voice_seconds, subtitle_file)
         subtitle_filter = "ass=" + str(subtitle_file).replace("\\", "/").replace(":", "\\:")
         # Musique instrumentale d'ambiance originale générée localement.
         # La narration reste la piste principale, sans modification de voix.
@@ -596,7 +597,6 @@ async def create_video(update, context):
                 raise RuntimeError("Génération de la musique impossible : " + music_err.decode(errors="ignore")[-350:])
         # Mélange stable : la musique est prolongée si nécessaire puis coupée
         # exactement à la durée de la narration. Aucun bouclage infini d'entrée.
-        voice_seconds = duration(voice)
         audio_mix = (
             f"[1:a]anull[voice];"
             f"[2:a]volume=0.10,apad,atrim=0:{voice_seconds:.3f},asetpts=PTS-STARTPTS[music];"
@@ -604,7 +604,7 @@ async def create_video(update, context):
         )
         args = ["ffmpeg","-y","-threads","1","-filter_threads","1","-i",str(joined),"-i",str(voice),"-i",str(music_path)]
         args += ["-filter_complex",audio_mix,"-map","0:v","-map","[a]"]
-        args += ["-vf", subtitle_filter,"-r","30","-shortest","-c:v","libx264","-preset","ultrafast","-crf","29","-pix_fmt","yuv420p","-c:a","aac","-b:a","96k","-movflags","+faststart",str(output)]
+        args += ["-vf", f"tpad=stop_mode=clone:stop_duration={voice_seconds:.3f},{subtitle_filter}","-t",f"{voice_seconds:.3f}","-r","30","-shortest","-c:v","libx264","-preset","ultrafast","-crf","29","-pix_fmt","yuv420p","-c:a","aac","-b:a","96k","-movflags","+faststart",str(output)]
         p = await asyncio.create_subprocess_exec(*args,stdout=asyncio.subprocess.DEVNULL,stderr=asyncio.subprocess.PIPE)
         _, err = await p.communicate()
         if p.returncode:
