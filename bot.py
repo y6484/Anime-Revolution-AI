@@ -594,12 +594,16 @@ async def create_video(update, context):
             _, music_err = await made.communicate()
             if made.returncode:
                 raise RuntimeError("Génération de la musique impossible : " + music_err.decode(errors="ignore")[-350:])
-        args = ["ffmpeg","-y","-threads","1","-filter_threads","1","-i",str(joined),"-i",str(voice),"-stream_loop","-1","-i",str(music_path)]
-        args += [
-            "-filter_complex",
-            "[1:a]anull[voice];[2:a]volume=0.12[music];[voice][music]amix=inputs=2:duration=first:dropout_transition=0[a]",
-            "-map","0:v","-map","[a]"
-        ]
+        # Mélange stable : la musique est prolongée si nécessaire puis coupée
+        # exactement à la durée de la narration. Aucun bouclage infini d'entrée.
+        voice_seconds = duration(voice)
+        audio_mix = (
+            f"[1:a]anull[voice];"
+            f"[2:a]volume=0.10,apad,atrim=0:{voice_seconds:.3f},asetpts=PTS-STARTPTS[music];"
+            f"[voice][music]amix=inputs=2:duration=first:dropout_transition=2[a]"
+        )
+        args = ["ffmpeg","-y","-threads","1","-filter_threads","1","-i",str(joined),"-i",str(voice),"-i",str(music_path)]
+        args += ["-filter_complex",audio_mix,"-map","0:v","-map","[a]"]
         args += ["-vf", subtitle_filter,"-r","30","-shortest","-c:v","libx264","-preset","ultrafast","-crf","29","-pix_fmt","yuv420p","-c:a","aac","-b:a","96k","-movflags","+faststart",str(output)]
         p = await asyncio.create_subprocess_exec(*args,stdout=asyncio.subprocess.DEVNULL,stderr=asyncio.subprocess.PIPE)
         _, err = await p.communicate()
