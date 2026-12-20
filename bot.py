@@ -240,8 +240,8 @@ async def series_list_command(update, context):
         return
     lines = ["📚 TES MANGAS — PROGRESSION V4"]
     lines.extend(f"• {title} — dernière partie terminée : {part}" for title, part in rows)
-    lines.append("\\nPour continuer : /continue Nom du manga")
-    await reply(update, "\\n".join(lines))
+    lines.append("\nPour continuer : /continue Nom du manga")
+    await reply(update, "\n".join(lines))
 
 async def manga_command(update, context):
     await series_request(update, context, " ".join(context.args).strip())
@@ -717,7 +717,7 @@ async def create_video(update, context):
             return
         await status.edit_text("✅ Vidéo terminée !")
         with final.open("rb") as f:
-            await update.effective_message.reply_video(f, supports_streaming=True, caption="🎬 Anime Révolution AI V3")
+            await update.effective_message.reply_video(f, supports_streaming=True, caption="🎬 Anime Révolution AI V4")
         pending_series = s.pop("series_pending", None)
         if pending_series:
             series_engine.save_series(DB, uid, pending_series["title"], pending_series["part"], pending_series["checkpoint"])
