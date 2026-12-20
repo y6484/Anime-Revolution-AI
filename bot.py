@@ -183,6 +183,7 @@ async def set_script(update, context):
         return
     s["script"] = text
     context.user_data["awaiting_script"] = False
+    context.user_data["custom_script"] = True
     await reply(update, "✅ Narration enregistrée.")
 
 
@@ -270,6 +271,7 @@ async def receive_text(update, context):
             return
         session(update.effective_user.id)["script"] = text
         context.user_data["awaiting_script"] = False
+        context.user_data["custom_script"] = True
         await reply(update, "✅ Narration enregistrée.")
         return
     if re.search(r"(?i)\b(crée|cree|commence|démarre|demarre)\b.*\b(manga|récap|recap|vidéo|video)\b", text):
@@ -521,7 +523,10 @@ async def on_video_choice(update, context):
         context.user_data["awaiting_script"] = True
         await query.message.reply_text("✍️ Envoie ta narration corrigée, puis appuie sur CRÉER VIDÉO.")
         return
-    await create_video(update, context)
+    if context.user_data.pop("custom_script", False):
+        await create_video(update, context)
+    else:
+        await video_command(update, context)
 
 async def make_voice(text, output, voice):
     """Generate narration with Gemini 3.8 TTS; output is a WAV file."""
