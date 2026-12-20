@@ -517,7 +517,7 @@ async def on_video_choice(update, context):
         await ai_script(update, context, create_after=True)
 
 async def make_voice(text, output, voice):
-    """Generate narration with Gemini, then the selected French Edge TTS voice as fallback."""
+    """Generate narration with Gemini, then a local French espeak-ng fallback."""
     narration = (text or "").strip()
     if not narration:
         raise RuntimeError("La narration est vide : impossible de générer la voix.")
@@ -565,34 +565,30 @@ async def make_voice(text, output, voice):
             gemini_error = str(exc)
             print(f"[TTS] Gemini indisponible, bascule locale/web: {gemini_error[:250]}", flush=True)
 
-    # Ne jamais remplacer la voix masculine par gTTS, dont le timbre peut paraître féminin.
-    # Edge TTS reste le seul repli après le quota Gemini.
-    mp3 = output.with_suffix(".mp3")
+    # Repli entièrement local : aucun appel réseau ni quota externe.
+    # espeak-ng est installé dans le Dockerfile du projet.
     try:
-        import edge_tts
-        edge_voice = "fr-FR-HenriNeural" if voice != "female" else "fr-FR-DeniseNeural"
-        communicate = edge_tts.Communicate(narration, edge_voice)
-        await communicate.save(str(mp3))
-        if not mp3.exists() or mp3.stat().st_size < 1000:
-            raise RuntimeError("Edge TTS n'a pas produit de fichier audio valide.")
+        if shutil.which("espeak-ng") is None:
+            raise RuntimeError("espeak-ng introuvable sur le serveur. Vérifie que le Dockerfile est utilisé.")
+        local_voice = "fr+m3" if voice != "female" else "fr+f3"
         proc = await asyncio.create_subprocess_exec(
-            "ffmpeg", "-y", "-i", str(mp3), "-ac", "1", "-ar", "24000", str(output),
-            stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE
+            "espeak-ng", "-v", local_voice, "-s", "145", "-p", "38",
+            "-a", "170", "-w", str(output), narration,
+            stdout=asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.PIPE
         )
         _, err = await proc.communicate()
         if proc.returncode:
             raise RuntimeError(err.decode(errors="ignore")[-400:])
-        mp3.unlink(missing_ok=True)
-        print(f"[TTS] Edge voice={edge_voice}, WAV={output.stat().st_size} bytes", flush=True)
+        if not output.exists() or output.stat().st_size < 1000:
+            raise RuntimeError("espeak-ng n'a pas produit de fichier audio valide.")
+        print(f"[TTS] Voix locale espeak-ng={local_voice}, WAV={output.stat().st_size} bytes", flush=True)
         return
-    except Exception as edge_error:
-        print(f"[TTS] Edge indisponible: {str(edge_error)[:250]}", flush=True)
-        mp3.unlink(missing_ok=True)
+    except Exception as local_error:
         raise RuntimeError(
-            "Gemini TTS a atteint son quota et la voix masculine Edge TTS est indisponible. "
-            "Aucune voix féminine de remplacement n'a été utilisée. "
-            f"Détail Edge: {str(edge_error)[:300]}"
-        ) from edge_error
+            "Gemini TTS est indisponible et la voix locale espeak-ng a échoué. "
+            f"Détail : {str(local_error)[:350]}"
+        ) from local_error
 
 def duration(path):
     out = run("ffprobe","-v","error","-show_entries","format=duration","-of","csv=p=0",str(path))
