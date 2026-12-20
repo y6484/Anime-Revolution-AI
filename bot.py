@@ -193,7 +193,7 @@ async def series_request(update, context, request_text, force_continue=False):
     raw = (request_text or "").strip()
     wants_continue = force_continue or bool(re.search(r"\b(continue|continuer|reprends|reprendre)\b", raw, re.I))
     title = re.sub(r"(?i)^\s*(crée|cree|fais|faire|commence|démarre|demarre|continue|continuer|reprends|reprendre)\s+(un\s+)?(manga\s+)?(récapitulatif|recapitulatif|récap|recap|vidéo|video)?\s*(de|du|sur)?\s*", "", raw).strip(" .,:;!?")
-    title = re.sub(r"(?i)^\s*(crée|cree|fais|faire|commence|démarre|demarre|continue|continuer|reprends|reprendre)\s+(un\s+)?(manga\s+)?(récapitulatif|recapitulatif|récap|recap|vidéo|video)?\s*(de|du|sur)?\s*", "", raw).strip(" .,:;!?")
+    title = re.sub(r"(?i)^manga\s+", "", title).strip()
     if not title or title.lower() in {"dernier", "mon dernier manga"}:
         saved = series_engine.latest_series(DB, uid)
         if not saved:
@@ -604,6 +604,18 @@ async def create_video(update, context):
                 vf = f"scale={target_w}:{target_h}:force_original_aspect_ratio=increase,crop={target_w}:{target_h},setsar=1"
                 cmd = ["ffmpeg","-y","-threads","1","-filter_threads","1","-i",str(src),"-t",str(per),"-vf",vf,"-an","-r","30","-c:v","libx264","-preset","ultrafast","-crf","30","-pix_fmt","yuv420p",str(clip)]
             else:
+                # Détection des bandes noires intégrées aux captures avant le recadrage vertical.
+                crop_filter = None
+                detect = await asyncio.create_subprocess_exec(
+                    "ffmpeg", "-hide_banner", "-i", str(src),
+                    "-vf", "cropdetect=limit=0.06:round=2:reset=0",
+                    "-frames:v", "1", "-f", "null", "-",
+                    stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE
+                )
+                _, detect_err = await detect.communicate()
+                detected = re.findall(r"crop=(\\d+:\\d+:\\d+:\\d+)", detect_err.decode(errors="ignore"))
+                if detected:
+                    crop_filter = "crop=" + detected[-1]
                 # Zoom manga doux et continu : rapprochement lent, sans secousse ni panoramique.
                 # La courbe smoothstep ralentit naturellement au début et à la fin.
                 frames = max(2, round(per * 30))
@@ -612,6 +624,8 @@ async def create_video(update, context):
                 x_expr = "iw/2-(iw/zoom/2)"
                 y_expr = "ih/2-(ih/zoom/2)"
                 vf = (
+                    (crop_filter + ",") if crop_filter else ""
+                ) + (
                     f"scale={target_w * 2}:{target_h * 2}:"
                     f"force_original_aspect_ratio=increase:flags=lanczos,"
                     f"crop={target_w * 2}:{target_h * 2},setsar=1,"
@@ -815,7 +829,7 @@ async def reset(update, context):
     await reply(update, "♻️ Session réinitialisée. Les exports enregistrés ne sont pas supprimés.")
 
 async def version(update, context):
-    await reply(update, "Anime Révolution AI V3.3.0\nCommande /video : analyse des photos, narration française, voix, sous-titres et export MP4 automatique. Jusqu’à 30 photos. Musique facultative, montage et export PDF.")
+    await reply(update, "Anime Révolution AI V4.0.0\nCommande /video : analyse des photos, narration française, voix, sous-titres et export MP4 automatique. Jusqu’à 30 photos. Musique facultative, montage et export PDF.")
 
 async def post_init(app):
     db_init()
@@ -863,7 +877,7 @@ def main():
     app.add_handler(MessageHandler(filters.VIDEO | filters.Document.VIDEO, receive_video))
     app.add_handler(MessageHandler(filters.AUDIO | filters.VOICE, receive_audio))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, receive_text))
-    print("Anime Révolution AI V3 démarré.")
+    print("Anime Révolution AI V4 démarré.")
     # Python 3.14 no longer creates a default event loop implicitly.
     # python-telegram-bot 21.10 expects one when run_polling() starts.
     loop = asyncio.new_event_loop()
