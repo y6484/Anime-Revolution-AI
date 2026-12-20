@@ -517,7 +517,7 @@ async def on_video_choice(update, context):
         await ai_script(update, context, create_after=True)
 
 async def make_voice(text, output, voice):
-    """Generate narration: Gemini first, then French male Edge TTS, then gTTS as last-resort fallback."""
+    """Generate narration with Gemini, then the selected French Edge TTS voice as fallback."""
     narration = (text or "").strip()
     if not narration:
         raise RuntimeError("La narration est vide : impossible de générer la voix.")
@@ -567,6 +567,7 @@ async def make_voice(text, output, voice):
 
     # Ne jamais remplacer la voix masculine par gTTS, dont le timbre peut paraître féminin.
     # Edge TTS reste le seul repli après le quota Gemini.
+    mp3 = output.with_suffix(".mp3")
     try:
         import edge_tts
         edge_voice = "fr-FR-HenriNeural" if voice != "female" else "fr-FR-DeniseNeural"
