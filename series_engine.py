@@ -84,6 +84,34 @@ def _reference_image_parts(paths, limit=8):
     return parts
 
 
+
+def identify_manga(api_key, model, reference_images=None):
+    """Identify the manga from the user's uploaded pages before creating an illustrated recap."""
+    prompt = (
+        "Identify the exact manga or anime franchise shown in the attached page images. "
+        "Use visible character designs, names, symbols, uniforms, settings and any readable title clues. "
+        "Do not guess from a single generic feature. If the series cannot be identified confidently, "
+        "return manga_title as 'UNKNOWN'. Return only valid JSON: "
+        '{"manga_title":"exact official title or UNKNOWN","confidence":"high|medium|low"}'
+    )
+    parts = [{"text": prompt}] + _reference_image_parts(reference_images, limit=8)
+    data = _post(
+        f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+        api_key,
+        {"contents": [{"parts": parts}],
+         "generationConfig": {"responseMimeType": "application/json", "temperature": 0.1}},
+        120
+    )
+    try:
+        obj = json.loads(data["candidates"][0]["content"]["parts"][0]["text"])
+        title = str(obj.get("manga_title", "UNKNOWN")).strip()
+        confidence = str(obj.get("confidence", "low")).lower()
+        if not title or title.upper() == "UNKNOWN" or confidence == "low":
+            raise ValueError("manga non identifié avec assez de certitude")
+        return title
+    except Exception as exc:
+        raise RuntimeError("Identification du manga impossible : " + str(exc)[:180]) from None
+
 def create_segment(api_key, model, title, checkpoint, part, reference_images=None):
     continuity=("Continue exactement après ce dernier point validé, sans le répéter : "+checkpoint) if checkpoint else "Commence au début de l'histoire visible dans les pages fournies."
     prompt=f"""Crée un récap narratif fidèle en français pour {title}, partie {part}.
