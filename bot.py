@@ -13,6 +13,7 @@ from pathlib import Path
 
 from telegram import BotCommand, ReplyKeyboardMarkup, Update, InlineKeyboardMarkup, InlineKeyboardButton
 from telegram.ext import Application, CommandHandler, ContextTypes, MessageHandler, CallbackQueryHandler, filters
+from telegram.request import HTTPXRequest
 import supabase_backend as cloud
 import series_engine
 
@@ -734,9 +735,14 @@ async def create_video(update, context):
         if final.stat().st_size > 49 * 1024 * 1024:
             await status.edit_text("Vidéo créée, mais trop volumineuse pour l'envoi Telegram. Elle est enregistrée dans tes projets sur le serveur.")
             return
-        await status.edit_text("✅ Vidéo terminée !")
+        stage = "envoi de la vidéo sur Telegram"
+        await status.edit_text("📤 Vidéo créée. Envoi sur Telegram en cours…")
         with final.open("rb") as f:
-            await update.effective_message.reply_video(f, supports_streaming=True, caption="🎬 Anime Révolution AI V4")
+            await update.effective_message.reply_video(
+                f, supports_streaming=True, caption="🎬 Anime Révolution AI V4",
+                read_timeout=180, write_timeout=600, connect_timeout=30, pool_timeout=30
+            )
+        await status.edit_text("✅ Vidéo terminée et envoyée !")
     except Exception as e:
         pending_series = s.pop("series_pending", None)
         if pending_series:
@@ -879,7 +885,21 @@ def main():
     for binary in ("ffmpeg","ffprobe"):
         if shutil.which(binary) is None:
             raise SystemExit(f"{binary} introuvable : installe FFmpeg sur l'hébergement.")
-    app = Application.builder().token(TOKEN).post_init(post_init).build()
+    # Les délais par défaut de Telegram sont trop courts pour téléverser une vidéo.
+    # On garde un délai normal pour le polling et un délai long pour les médias.
+    telegram_request = HTTPXRequest(
+        connection_pool_size=8, connect_timeout=30, read_timeout=180,
+        write_timeout=600, media_write_timeout=600, pool_timeout=30
+    )
+    polling_request = HTTPXRequest(
+        connection_pool_size=2, connect_timeout=30, read_timeout=60,
+        write_timeout=30, pool_timeout=30
+    )
+    app = (
+        Application.builder().token(TOKEN)
+        .request(telegram_request).get_updates_request(polling_request)
+        .post_init(post_init).build()
+    )
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler("aide", help_cmd))
     app.add_handler(CommandHandler("manga", manga_command))
