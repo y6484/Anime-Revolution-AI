@@ -331,7 +331,7 @@ async def ai_script(update, context, automatic=False, create_after=False):
         await status.edit_text(f"Erreur IA : {type(e).__name__} — {str(e)[:300]}")
 
 def make_ass(script, total_seconds, output):
-    """Karaoke léger : groupes de trois mots, surlignage approximatif."""
+    """Sous-titres karaoke lisibles ; timing encore estimatif sur la durée totale."""
     import re
     words = re.findall(r"\S+", script.upper()) or ["ANIME REVOLUTION"]
     groups = [words[i:i+3] for i in range(0, len(words), 3)]
@@ -354,7 +354,7 @@ ScaledBorderAndShadow: yes
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Default,DejaVu Sans,39,&H00FFFFFF,&H0000E6FF,&H00000000,&H78000000,-1,0,0,0,100,100,0,0,1,2.5,1,2,40,40,500,1
+Style: Default,DejaVu Sans,46,&H00FFFFFF,&H0000D7FF,&H00000000,&HA0000000,-1,0,0,0,100,100,0,0,1,3.5,1.5,2,48,48,300,1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
@@ -543,14 +543,31 @@ async def create_video(update, context):
                 # Effet demandé : cover vertical, source préparée en x2,
                 # zoom avant linéaire 100 % -> 112 %, centré, sans panoramique.
                 frames = max(2, round(per * 30))
-                zoom_expr = f"1+0.12*min(on/{frames - 1},1)"
+                # Alterne les mouvements pour éviter un zoom identique sur chaque page.
+                motion = i % 4
+                if motion == 0:
+                    zoom_expr = f"1+0.13*min(on/{frames - 1},1)"
+                    x_expr = "iw/2-(iw/zoom/2)"
+                    y_expr = "ih/2-(ih/zoom/2)"
+                elif motion == 1:
+                    zoom_expr = f"1.13-0.13*min(on/{frames - 1},1)"
+                    x_expr = "iw/2-(iw/zoom/2)"
+                    y_expr = "ih/2-(ih/zoom/2)"
+                elif motion == 2:
+                    zoom_expr = f"1+0.10*min(on/{frames - 1},1)"
+                    x_expr = f"(iw-iw/zoom)*min(on/{frames - 1},1)"
+                    y_expr = "ih/2-(ih/zoom/2)"
+                else:
+                    zoom_expr = f"1+0.10*min(on/{frames - 1},1)"
+                    x_expr = "iw/2-(iw/zoom/2)"
+                    y_expr = f"(ih-ih/zoom)*(1-min(on/{frames - 1},1))"
                 vf = (
                     f"scale={target_w * 2}:{target_h * 2}:"
                     f"force_original_aspect_ratio=increase:flags=lanczos,"
                     f"crop={target_w * 2}:{target_h * 2},setsar=1,"
                     f"zoompan=z='{zoom_expr}':"
-                    f"x='iw/2-(iw/zoom/2)':"
-                    f"y='ih/2-(ih/zoom/2)':"
+                    f"x='{x_expr}':"
+                    f"y='{y_expr}':"
                     f"d=1:s={target_w}x{target_h}:fps=30,"
                     f"setsar=1,format=yuv420p"
                 )
