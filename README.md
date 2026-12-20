@@ -85,7 +85,7 @@ Utilise uniquement des images, vidéos et musiques que tu as le droit d'utiliser
 - Génération d'un récit français et de quatre illustrations originales verticales par partie via Gemini.
 - Progression indépendante par utilisateur et par manga : partie validée et checkpoint de continuité.
 - La progression est enregistrée dans SQLite sous `DATA_DIR`; elle survit aux redémarrages si le volume de données de l'hébergeur est persistant.
-- Le checkpoint n'est validé qu'après la création et l'envoi réussi de la vidéo.
+- Le checkpoint est validé après l'export vidéo réussi; les vidéos trop volumineuses restent enregistrées sur le serveur.
 - Modèle d'images par défaut : `gemini-3.1-flash-image`; configurable avec `GEMINI_IMAGE_MODEL`.
 - La génération d'images peut consommer le quota ou la facturation de l'API Gemini. Quatre illustrations sont générées par partie.
 - Les illustrations sont originales et ne reproduisent pas les pages ni les designs officiels des mangas.
