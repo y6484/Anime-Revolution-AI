@@ -449,20 +449,27 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     output.write_text(header + "\n".join(rows) + "\n", encoding="utf-8")
 
 async def video_command(update, context):
-    """One-command workflow: analyze the collected photos, narrate, then render."""
+    """One-command illustrated manga workflow: identify the series, generate scenes, then render."""
     uid = update.effective_user.id
     s = session(uid)
     if uid in ACTIVE_JOBS:
         await reply(update, "⏳ Une création est déjà en cours pour ton compte.")
         return
     if not s["photos"]:
-        await reply(update, "📸 Envoie d’abord tes photos (jusqu’à 30, dans l’ordre), puis tape /video.")
+        await reply(update, "📸 Envoie d’abord les pages du manga dans l’ordre, puis appuie sur CRÉER VIDÉO.")
         return
     if not GEMINI_KEY:
-        await reply(update, "La création automatique nécessite GEMINI_API_KEY dans les variables de l’hébergeur.")
+        await reply(update, "La création illustrée nécessite GEMINI_API_KEY dans les variables de l’hébergeur.")
         return
-    s["script"] = ""
-    await ai_script(update, context, create_after=True)
+    status = await update.effective_message.reply_text("🔎 Identification du manga à partir de tes pages…")
+    try:
+        title = await asyncio.to_thread(
+            series_engine.identify_manga, GEMINI_KEY, GEMINI_MODEL, list(s["photos"])
+        )
+        await status.edit_text(f"✅ Manga identifié : {title}. Préparation des illustrations couleur…")
+        await series_request(update, context, "Crée un récap de " + title)
+    except Exception as exc:
+        await status.edit_text("❌ Impossible de lancer le récap illustré : " + str(exc)[:450])
 
 
 async def dashboard_action(update, context):
@@ -636,7 +643,7 @@ async def create_video(update, context):
                 frames = max(2, round(per * 30))
                 progress = f"min(on/{frames - 1},1)"
                 # Zoom cinématographique visible (10 %) avec easing smoothstep, sans secousse.
-                zoom_expr = f"1+0.10*(({progress})*({progress})*(3-2*({progress})))"
+                zoom_expr = f"1+0.12*(({progress})*({progress})*(3-2*({progress})))"
                 x_expr = "iw/2-(iw/zoom/2)"
                 y_expr = "ih/2-(ih/zoom/2)"
                 vf = (
