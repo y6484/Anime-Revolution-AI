@@ -711,6 +711,11 @@ async def create_video(update, context):
         await mirror_to_supabase(uid, final, "output")
         with sqlite3.connect(DB) as con:
             con.execute("INSERT INTO projects(user_id,title,output_path,status) VALUES(?,?,?,?)",(uid,output.name,str(final),"done"))
+        pending_series = s.pop("series_pending", None)
+        if pending_series:
+            series_engine.save_series(DB, uid, pending_series["title"], pending_series["part"], pending_series["checkpoint"])
+            s["photos"] = pending_series["old_photos"]
+            s["script"] = pending_series["old_script"]
 
         if final.stat().st_size > 49 * 1024 * 1024:
             await status.edit_text("Vidéo créée, mais trop volumineuse pour l'envoi Telegram. Elle est enregistrée dans tes projets sur le serveur.")
@@ -718,11 +723,6 @@ async def create_video(update, context):
         await status.edit_text("✅ Vidéo terminée !")
         with final.open("rb") as f:
             await update.effective_message.reply_video(f, supports_streaming=True, caption="🎬 Anime Révolution AI V4")
-        pending_series = s.pop("series_pending", None)
-        if pending_series:
-            series_engine.save_series(DB, uid, pending_series["title"], pending_series["part"], pending_series["checkpoint"])
-            s["photos"] = pending_series["old_photos"]
-            s["script"] = pending_series["old_script"]
     except Exception as e:
         pending_series = s.pop("series_pending", None)
         if pending_series:
