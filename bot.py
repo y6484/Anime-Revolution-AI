@@ -636,7 +636,7 @@ async def create_video(update, context):
                 frames = max(2, round(per * 30))
                 progress = f"min(on/{frames - 1},1)"
                 # Zoom cinématographique progressif (12 %) avec easing smoothstep, sans secousse.
-                zoom_expr = f"1+0.12*(({progress})*({progress})*(3-2*({progress})))"
+                zoom_expr = f"1+0.40*(({progress})*({progress})*(3-2*({progress})))"
                 x_expr = "iw/2-(iw/zoom/2)"
                 y_expr = "ih/2-(ih/zoom/2)"
                 vf = (
