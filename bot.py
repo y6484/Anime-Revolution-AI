@@ -190,6 +190,10 @@ async def series_request(update, context, request_text, force_continue=False):
     if not GEMINI_KEY:
         await reply(update, "La V4 nécessite GEMINI_API_KEY pour le récit et les illustrations.")
         return
+    s = session(uid)
+    if not s["photos"]:
+        await reply(update, "📸 Envoie d'abord les pages du manga dans l'ordre, puis écris : Crée un récap de [nom du manga]. Les pages serviront de références pour illustrer les personnages et les scènes.")
+        return
     raw = (request_text or "").strip()
     wants_continue = force_continue or bool(re.search(r"\b(continue|continuer|reprends|reprendre)\b", raw, re.I))
     title = re.sub(r"(?i)^\s*(crée|cree|fais|faire|commence|démarre|demarre|continue|continuer|reprends|reprendre)\s+(un\s+)?(manga\s+)?(récapitulatif|recapitulatif|récap|recap|vidéo|video)?\s*(de|du|sur)?\s*", "", raw).strip(" .,:;!?")
@@ -207,18 +211,17 @@ async def series_request(update, context, request_text, force_continue=False):
     status = await update.effective_message.reply_text(
         f"🎬 ANIME RÉVOLUTION V4\n{title} — partie {next_part}\\nPréparation du récit…"
     )
-    s = session(uid)
     old_photos, old_script = list(s["photos"]), s["script"]
     try:
         segment = await asyncio.to_thread(
-            series_engine.create_segment, GEMINI_KEY, GEMINI_MODEL, title, checkpoint, next_part
+            series_engine.create_segment, GEMINI_KEY, GEMINI_MODEL, title, checkpoint, next_part, old_photos
         )
         folder = s["folder"] / "series" / series_engine.key_for(title) / f"part_{next_part:03d}"
         generated = []
         for index, scene in enumerate(segment["scenes"], 1):
             await status.edit_text(f"🎨 {title} — illustration {index}/4…")
             path = folder / f"scene_{index:02d}.png"
-            await asyncio.to_thread(series_engine.generate_scene, GEMINI_KEY, GEMINI_IMAGE_MODEL, scene, path)
+            await asyncio.to_thread(series_engine.generate_scene, GEMINI_KEY, GEMINI_IMAGE_MODEL, scene, path, old_photos)
             generated.append(path)
         s["photos"] = generated
         s["script"] = segment["narration"]
