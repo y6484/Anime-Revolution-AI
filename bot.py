@@ -451,27 +451,15 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     output.write_text(header + "\n".join(rows) + "\n", encoding="utf-8")
 
 async def video_command(update, context):
-    """One-command illustrated manga workflow: identify the series, generate scenes, then render."""
-    uid = update.effective_user.id
-    s = session(uid)
-    if uid in ACTIVE_JOBS:
-        await reply(update, "⏳ Une création est déjà en cours pour ton compte.")
-        return
-    if not s["photos"]:
+    """Temporary reliable workflow: narrate uploaded manga pages, then render them with cinematic motion."""
+    s = session(update.effective_user.id)
+    if not s["photos"] and not s["videos"]:
         await reply(update, "📸 Envoie d’abord les pages du manga dans l’ordre, puis appuie sur CRÉER VIDÉO.")
         return
-    if not GEMINI_KEY:
-        await reply(update, "La création illustrée nécessite GEMINI_API_KEY dans les variables de l’hébergeur.")
-        return
-    status = await update.effective_message.reply_text("🔎 Identification du manga à partir de tes pages…")
-    try:
-        title = await asyncio.to_thread(
-            series_engine.identify_manga, GEMINI_KEY, GEMINI_MODEL, list(s["photos"])
-        )
-        await status.edit_text(f"✅ Manga identifié : {title}. Préparation des illustrations couleur…")
-        await series_request(update, context, "Crée un récap de " + title)
-    except Exception as exc:
-        await status.edit_text("❌ Impossible de lancer le récap illustré : " + str(exc)[:450])
+    if s["script"]:
+        await create_video(update, context)
+    else:
+        await ai_script(update, context, create_after=True)
 
 
 async def dashboard_action(update, context):
@@ -523,10 +511,10 @@ async def on_video_choice(update, context):
         context.user_data["awaiting_script"] = True
         await query.message.reply_text("✍️ Envoie ta narration corrigée, puis appuie sur CRÉER VIDÉO.")
         return
-    if context.user_data.pop("custom_script", False):
+    if context.user_data.pop("custom_script", False) or session(update.effective_user.id)["script"]:
         await create_video(update, context)
     else:
-        await video_command(update, context)
+        await ai_script(update, context, create_after=True)
 
 async def make_voice(text, output, voice):
     """Generate narration with Gemini 3.8 TTS; output is a WAV file."""
