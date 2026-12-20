@@ -232,6 +232,17 @@ async def series_request(update, context, request_text, force_continue=False):
         await status.edit_text("❌ V4 : " + str(exc)[:600])
 
 
+
+async def series_list_command(update, context):
+    rows = series_engine.list_series(DB, update.effective_user.id)
+    if not rows:
+        await reply(update, "📚 Aucun manga enregistré pour le moment. Écris : Crée un récap de Black Clover.")
+        return
+    lines = ["📚 TES MANGAS — PROGRESSION V4"]
+    lines.extend(f"• {title} — dernière partie terminée : {part}" for title, part in rows)
+    lines.append("\\nPour continuer : /continue Nom du manga")
+    await reply(update, "\\n".join(lines))
+
 async def manga_command(update, context):
     await series_request(update, context, " ".join(context.args).strip())
 
@@ -700,6 +711,7 @@ async def create_video(update, context):
         await mirror_to_supabase(uid, final, "output")
         with sqlite3.connect(DB) as con:
             con.execute("INSERT INTO projects(user_id,title,output_path,status) VALUES(?,?,?,?)",(uid,output.name,str(final),"done"))
+
         if final.stat().st_size > 49 * 1024 * 1024:
             await status.edit_text("Vidéo créée, mais trop volumineuse pour l'envoi Telegram. Elle est enregistrée dans tes projets sur le serveur.")
             return
@@ -858,6 +870,7 @@ def main():
     app.add_handler(CommandHandler("aide", help_cmd))
     app.add_handler(CommandHandler("manga", manga_command))
     app.add_handler(CommandHandler("continue", continue_command))
+    app.add_handler(CommandHandler("series", series_list_command))
     app.add_handler(CommandHandler("video", video_command))
     app.add_handler(CommandHandler("texte", set_script))
     app.add_handler(CommandHandler("ia", ai_script))
