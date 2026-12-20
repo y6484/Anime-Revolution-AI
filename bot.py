@@ -621,11 +621,12 @@ async def create_video(update, context):
         )
         args = ["ffmpeg","-y","-threads","1","-filter_threads","1","-i",str(joined),"-i",str(voice),"-i",str(music_path)]
         args += ["-filter_complex",audio_mix,"-map","0:v","-map","[a]"]
-        args += ["-vf", f"tpad=stop_mode=clone:stop_duration={voice_seconds:.3f},{subtitle_filter}","-t",f"{voice_seconds:.3f}","-r","30","-shortest","-c:v","libx264","-preset","ultrafast","-crf","29","-pix_fmt","yuv420p","-c:a","aac","-b:a","96k","-movflags","+faststart",str(output)]
+        args += ["-vf", subtitle_filter,"-t",f"{voice_seconds:.3f}","-r","30","-shortest","-c:v","libx264","-preset","ultrafast","-crf","30","-threads","1","-pix_fmt","yuv420p","-c:a","aac","-b:a","96k","-movflags","+faststart",str(output)]
         p = await asyncio.create_subprocess_exec(*args,stdout=asyncio.subprocess.DEVNULL,stderr=asyncio.subprocess.PIPE)
         _, err = await p.communicate()
         if p.returncode:
-            raise RuntimeError(err.decode(errors="ignore")[-600:])
+            diagnostic = err.decode(errors="replace")
+            raise RuntimeError(f"FFmpeg final (code {p.returncode}) : {diagnostic[:900]}\n…\n{diagnostic[-1200:]}")
         stage = "enregistrement et envoi de la vidéo"
         final = s["folder"] / output.name
         shutil.copy2(output, final)
