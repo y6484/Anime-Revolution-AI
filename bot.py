@@ -642,7 +642,7 @@ async def create_video(update, context):
                 # La courbe smoothstep ralentit naturellement au début et à la fin.
                 frames = max(2, round(per * 30))
                 progress = f"min(on/{frames - 1},1)"
-                # Zoom cinématographique visible (10 %) avec easing smoothstep, sans secousse.
+                # Zoom cinématographique progressif (12 %) avec easing smoothstep, sans secousse.
                 zoom_expr = f"1+0.12*(({progress})*({progress})*(3-2*({progress})))"
                 x_expr = "iw/2-(iw/zoom/2)"
                 y_expr = "ih/2-(ih/zoom/2)"
