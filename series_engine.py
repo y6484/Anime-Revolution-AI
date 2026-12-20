@@ -65,7 +65,11 @@ def _reference_image_parts(paths, limit=8):
     """Prepare ordered manga-page references as compact JPEG parts for Gemini."""
     from PIL import Image
     parts = []
-    for source in list(paths or [])[:limit]:
+    ordered = list(paths or [])
+    if len(ordered) > limit:
+        indexes = sorted({round(i * (len(ordered) - 1) / max(1, limit - 1)) for i in range(limit)})
+        ordered = [ordered[i] for i in indexes]
+    for source in ordered:
         try:
             with Image.open(source) as image:
                 image = image.convert("RGB")
