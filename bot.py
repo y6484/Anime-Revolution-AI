@@ -565,9 +565,8 @@ async def make_voice(text, output, voice):
             gemini_error = str(exc)
             print(f"[TTS] Gemini indisponible, bascule locale/web: {gemini_error[:250]}", flush=True)
 
-    # Edge TTS supplies a selectable French male voice. If its service is unavailable,
-    # gTTS is a final fallback so the video can still be rendered.
-    mp3 = output.with_suffix(".fallback.mp3")
+    # Ne jamais remplacer la voix masculine par gTTS, dont le timbre peut paraître féminin.
+    # Edge TTS reste le seul repli après le quota Gemini.
     try:
         import edge_tts
         edge_voice = "fr-FR-HenriNeural" if voice != "female" else "fr-FR-DeniseNeural"
@@ -588,28 +587,11 @@ async def make_voice(text, output, voice):
     except Exception as edge_error:
         print(f"[TTS] Edge indisponible: {str(edge_error)[:250]}", flush=True)
         mp3.unlink(missing_ok=True)
-
-    try:
-        from gtts import gTTS
-        mp3 = output.with_suffix(".gtts.mp3")
-        await asyncio.to_thread(lambda: gTTS(text=narration, lang="fr").save(str(mp3)))
-        proc = await asyncio.create_subprocess_exec(
-            "ffmpeg", "-y", "-i", str(mp3), "-ac", "1", "-ar", "24000", str(output),
-            stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE
-        )
-        _, err = await proc.communicate()
-        if proc.returncode or not output.exists() or output.stat().st_size < 1000:
-            raise RuntimeError(err.decode(errors="ignore")[-400:] or "Conversion audio impossible.")
-        mp3.unlink(missing_ok=True)
-        print("[TTS] gTTS fallback (voix française standard)", flush=True)
-        return
-    except Exception as fallback_error:
-        mp3.unlink(missing_ok=True)
         raise RuntimeError(
-            "Gemini TTS a atteint son quota; Edge TTS et gTTS ont aussi échoué. "
-            f"Gemini: {str(gemini_error)[:180] if gemini_error else 'indisponible'}. "
-            f"Repli: {str(fallback_error)[:250]}"
-        ) from fallback_error
+            "Gemini TTS a atteint son quota et la voix masculine Edge TTS est indisponible. "
+            "Aucune voix féminine de remplacement n'a été utilisée. "
+            f"Détail Edge: {str(edge_error)[:300]}"
+        ) from edge_error
 
 def duration(path):
     out = run("ffprobe","-v","error","-show_entries","format=duration","-of","csv=p=0",str(path))
@@ -672,7 +654,7 @@ async def create_video(update, context):
                 frames = max(2, round(per * 30))
                 progress = f"min(on/{frames - 1},1)"
                 # Zoom cinématographique progressif (12 %) avec easing smoothstep, sans secousse.
-                zoom_expr = f"1+0.40*(({progress})*({progress})*(3-2*({progress})))"
+                zoom_expr = f"1+0.20*(({progress})*({progress})*(3-2*({progress})))"
                 x_expr = "iw/2-(iw/zoom/2)"
                 y_expr = "ih/2-(ih/zoom/2)"
                 vf = (
