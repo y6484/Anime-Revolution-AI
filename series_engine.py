@@ -104,7 +104,102 @@ Retourne uniquement un JSON valide : {{ "narration": "...", "scenes": ["...","..
         raise RuntimeError("Scénario V4 invalide : "+str(exc)[:200]) from None
 
 
+
+def _generate_cloudinary_scene(description, output, reference_images):
+    """Generate a vertical scene guided by up to four uploaded manga references."""
+    import os
+    import urllib.request
+    import urllib.error
+    import cloudinary
+    import cloudinary.uploader
+
+    cloud_name = os.getenv("CLOUDINARY_CLOUD_NAME", "").strip()
+    api_key = os.getenv("CLOUDINARY_API_KEY", "").strip()
+    api_secret = os.getenv("CLOUDINARY_API_SECRET", "").strip()
+    if not (cloud_name and api_key and api_secret):
+        raise RuntimeError("Cloudinary non configuré : renseigne CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY et CLOUDINARY_API_SECRET dans l'hébergeur.")
+
+    cloudinary.config(cloud_name=cloud_name, api_key=api_key, api_secret=api_secret, secure=True)
+    sources = list(reference_images or [])
+    if len(sources) > 4:
+        indexes = sorted({round(i * (len(sources) - 1) / 3) for i in range(4)})
+        sources = [sources[i] for i in indexes]
+
+    uploaded = []
+    try:
+        refs = []
+        for source in sources:
+            result = cloudinary.uploader.upload(
+                str(source), resource_type="image",
+                folder="anime-revolution/manga-references"
+            )
+            uploaded.append(result.get("public_id"))
+            refs.append({"source_type": "managed_asset", "asset_id": result["asset_id"]})
+
+        if not refs:
+            raise RuntimeError("Aucune page de manga utilisable comme référence.")
+
+        prompt = (
+            "Create a brand-new cinematic Japanese anime illustration in vertical 9:16. "
+            "Use reference [1] as the primary guide for the exact character identity, face, hair, "
+            "clothes, colors and distinctive traits; use the other references for continuity and story context. "
+            "Do not copy a manga panel or page. Re-stage the described event as a polished colored anime frame, "
+            "with expressive close-up composition, detailed environment, dramatic but readable lighting, "
+            "consistent character design, clean line art and rich color. No speech bubbles, no lettering, "
+            "no subtitles, no logo, no watermark. Scene: " + description
+        )
+        payload = {
+            "prompt": prompt,
+            "reference_images": refs,
+            "model": {"mode": "auto", "preference": "economy"},
+            "image_size": {"aspect_ratio": "9:16", "resolution": "1K"},
+            "format": "jpg",
+            "target": {"target_type": "temporary"}
+        }
+        auth = base64.b64encode((api_key + ":" + api_secret).encode("utf-8")).decode("ascii")
+        request = urllib.request.Request(
+            f"https://api.cloudinary.com/v2/generate/{cloud_name}/image_to_image",
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Authorization": "Basic " + auth, "Content-Type": "application/json"},
+            method="POST"
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=300) as response:
+                data = json.loads(response.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            detail = exc.read().decode("utf-8", errors="replace")
+            try:
+                detail = json.loads(detail).get("error", {}).get("message", detail)
+            except Exception:
+                pass
+            raise RuntimeError(f"Cloudinary HTTP {exc.code}: {str(detail)[:350]}") from None
+
+        assets = data.get("data", {}).get("assets", [])
+        image_url = next((item.get("secure_url") for item in assets if item.get("secure_url")), None)
+        if not image_url:
+            raise RuntimeError("Cloudinary n'a renvoyé aucune URL d'illustration.")
+        with urllib.request.urlopen(image_url, timeout=180) as response:
+            image_bytes = response.read()
+        if len(image_bytes) < 10000:
+            raise RuntimeError("Cloudinary a renvoyé une image incomplète.")
+        path = Path(output)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(image_bytes)
+        return path
+    finally:
+        for public_id in uploaded:
+            if public_id:
+                try:
+                    cloudinary.uploader.destroy(public_id, resource_type="image", invalidate=True)
+                except Exception:
+                    pass
+
+
 def generate_scene(api_key, model, description, output, reference_images=None):
+    import os
+    if (os.getenv("CLOUDINARY_CLOUD_NAME") and os.getenv("CLOUDINARY_API_KEY")
+            and os.getenv("CLOUDINARY_API_SECRET")):
+        return _generate_cloudinary_scene(description, output, reference_images)
     prompt=("Crée une nouvelle illustration verticale 9:16 en couleur, comme un plan d'un anime japonais cinématographique haut de gamme. "+
         "Les images jointes sont les références visuelles originales fournies par l'utilisateur. Respecte fidèlement l'identité visuelle des personnages qui y apparaissent : visage, coiffure, vêtements, proportions, signes distinctifs et pouvoirs. Garde ces caractéristiques cohérentes dans toutes les scènes. "+
         "Ne recopie pas la page ou la case : réinterprète l'événement en une nouvelle composition de cinéma, avec cadrage rapproché ou large adapté à l'action, expressions fortes, éclairage soigné, profondeur et décor détaillé. "+
