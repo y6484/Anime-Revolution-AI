@@ -191,16 +191,16 @@ async def series_request(update, context, request_text, force_continue=False):
         await reply(update, "La V4 nécessite GEMINI_API_KEY pour le récit et les illustrations.")
         return
     raw = (request_text or "").strip()
-    wants_continue = force_continue or bool(re.search(r"\b(continue|continuer|reprends|reprendre)\\b", raw, re.I))
-    title = re.sub(r"(?i)^\s*(crée|cree|fais|faire|commence|démarre|demarre|continue|continuer|reprends|reprendre)\\s+(un\\s+)?(manga\\s+)?(récapitulatif|recapitulatif|récap|recap|vidéo|video)?\\s*(de|du|sur)?\\s*", "", raw).strip(" .,:;!?")
-    title = re.sub(r"(?i)^manga\\s+", "", title).strip()
+    wants_continue = force_continue or bool(re.search(r"\b(continue|continuer|reprends|reprendre)\b", raw, re.I))
+    title = re.sub(r"(?i)^\s*(crée|cree|fais|faire|commence|démarre|demarre|continue|continuer|reprends|reprendre)\s+(un\s+)?(manga\s+)?(récapitulatif|recapitulatif|récap|recap|vidéo|video)?\s*(de|du|sur)?\s*", "", raw).strip(" .,:;!?")
+    title = re.sub(r"(?i)^\s*(crée|cree|fais|faire|commence|démarre|demarre|continue|continuer|reprends|reprendre)\s+(un\s+)?(manga\s+)?(récapitulatif|recapitulatif|récap|recap|vidéo|video)?\s*(de|du|sur)?\s*", "", raw).strip(" .,:;!?")
     if not title or title.lower() in {"dernier", "mon dernier manga"}:
         saved = series_engine.latest_series(DB, uid)
         if not saved:
             await reply(update, "Aucun manga sauvegardé. Écris : Crée un récap de Black Clover.")
             return
         title = saved["title"]
-        wants_continue = True
+    wants_continue = force_continue or bool(re.search(r"\b(continue|continuer|reprends|reprendre)\b", raw, re.I))
     previous = series_engine.get_series(DB, uid, title)
     next_part = (previous["part"] + 1) if previous else 1
     checkpoint = previous["checkpoint"] if previous else ""
@@ -257,10 +257,10 @@ async def receive_text(update, context):
         context.user_data["awaiting_script"] = False
         await reply(update, "✅ Narration enregistrée.")
         return
-    if re.search(r"(?i)\\b(crée|cree|commence|démarre|demarre)\\b.*\\b(manga|récap|recap|vidéo|video)\\b", text):
+    if re.search(r"(?i)\b(crée|cree|commence|démarre|demarre)\b.*\b(manga|récap|recap|vidéo|video)\b", text):
         await series_request(update, context, text)
         return
-    if re.match(r"(?i)^\s*(continue|continuer|reprends|reprendre)\\s*$", text):
+    if re.match(r"(?i)^\s*(continue|continuer|reprends|reprendre)\s*$", text):
         await series_request(update, context, text, True)
         return
     actions = {
