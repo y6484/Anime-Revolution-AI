@@ -685,7 +685,7 @@ async def create_video(update, context):
                 "0.065*sin(2*PI*220*t)+0.045*sin(2*PI*329.63*t)+"
                 "0.035*sin(2*PI*(392+18*sin(2*PI*0.08*t))*t)+"
                 "0.028*sin(2*PI*(493.88+12*sin(2*PI*0.06*t))*t)+"
-                "0.035*exp(-mod(t,1.0)*8)*sin(2*PI*55*t)"
+                "0.035*exp(-mod(t\\,1.0)*8)*sin(2*PI*55*t)"
             )
             music_src = f"aevalsrc={music_expr}:s=44100:d={music_seconds:.3f}"
             music_cmd = [
