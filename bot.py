@@ -637,9 +637,9 @@ async def create_video(update, context):
                 vf = (
                     (crop_filter + ",") if crop_filter else ""
                 ) + (
-                    f"scale={target_w}:{target_h}:
+                    f"scale={target_w}:{target_h}:"
                     f"force_original_aspect_ratio=increase:flags=lanczos,"
-                    f"crop={target_w}:{target_h},setsar=1,
+                    f"crop={target_w}:{target_h},setsar=1,"
                     f"zoompan=z='{zoom_expr}':"
                     f"x='{x_expr}':"
                     f"y='{y_expr}':"
