@@ -540,27 +540,13 @@ async def create_video(update, context):
                 vf = f"scale={target_w}:{target_h}:force_original_aspect_ratio=increase,crop={target_w}:{target_h},setsar=1"
                 cmd = ["ffmpeg","-y","-threads","1","-filter_threads","1","-i",str(src),"-t",str(per),"-vf",vf,"-an","-r","30","-c:v","libx264","-preset","ultrafast","-crf","30","-pix_fmt","yuv420p",str(clip)]
             else:
-                # Effet demandé : cover vertical, source préparée en x2,
-                # zoom avant linéaire 100 % -> 112 %, centré, sans panoramique.
+                # Zoom manga doux et continu : rapprochement lent, sans secousse ni panoramique.
+                # La courbe smoothstep ralentit naturellement au début et à la fin.
                 frames = max(2, round(per * 30))
-                # Alterne les mouvements pour éviter un zoom identique sur chaque page.
-                motion = i % 4
-                if motion == 0:
-                    zoom_expr = f"1+0.13*min(on/{frames - 1},1)"
-                    x_expr = "iw/2-(iw/zoom/2)"
-                    y_expr = "ih/2-(ih/zoom/2)"
-                elif motion == 1:
-                    zoom_expr = f"1.13-0.13*min(on/{frames - 1},1)"
-                    x_expr = "iw/2-(iw/zoom/2)"
-                    y_expr = "ih/2-(ih/zoom/2)"
-                elif motion == 2:
-                    zoom_expr = f"1+0.10*min(on/{frames - 1},1)"
-                    x_expr = f"(iw-iw/zoom)*min(on/{frames - 1},1)"
-                    y_expr = "ih/2-(ih/zoom/2)"
-                else:
-                    zoom_expr = f"1+0.10*min(on/{frames - 1},1)"
-                    x_expr = "iw/2-(iw/zoom/2)"
-                    y_expr = f"(ih-ih/zoom)*(1-min(on/{frames - 1},1))"
+                progress = f"min(on/{frames - 1},1)"
+                zoom_expr = f"1+0.10*(({progress})*({progress})*(3-2*({progress})))"
+                x_expr = "iw/2-(iw/zoom/2)"
+                y_expr = "ih/2-(ih/zoom/2)"
                 vf = (
                     f"scale={target_w * 2}:{target_h * 2}:"
                     f"force_original_aspect_ratio=increase:flags=lanczos,"
