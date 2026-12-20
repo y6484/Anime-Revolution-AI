@@ -191,7 +191,7 @@ def _generate_cloudflare_scene(description, output, reference_images):
         try:
             with Image.open(source) as image:
                 image = image.convert("RGB")
-                image.thumbnail((512, 512))
+                image.thumbnail((500, 500))
                 buffer = io.BytesIO()
                 image.save(buffer, format="JPEG", quality=82, optimize=True)
                 add_field(f"input_image_{added}", buffer.getvalue(),
