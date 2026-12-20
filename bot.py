@@ -631,7 +631,8 @@ async def create_video(update, context):
                 # La courbe smoothstep ralentit naturellement au début et à la fin.
                 frames = max(2, round(per * 30))
                 progress = f"min(on/{frames - 1},1)"
-                zoom_expr = f"1+0.10*(({progress})*({progress})*(3-2*({progress})))"
+                # Zoom très discret (4 %) avec easing smoothstep pour réduire l'effet de tremblement.
+                zoom_expr = f"1+0.04*(({progress})*({progress})*(3-2*({progress})))"
                 x_expr = "iw/2-(iw/zoom/2)"
                 y_expr = "ih/2-(ih/zoom/2)"
                 vf = (
@@ -678,15 +679,18 @@ async def create_video(update, context):
         if music_path == work / "ambient_music.wav":
             music_seconds = max(1.0, duration(voice))
             fade_start = max(0.0, music_seconds - 2.0)
+            # Bande-son instrumentale originale : accords, arpège mélodique et pulsation grave.
             music_expr = (
-                "0.18*(sin(2*PI*220*t)+0.70*sin(2*PI*261.63*t)+"
-                "0.50*sin(2*PI*329.63*t)+0.28*sin(2*PI*392*t))*"
-                "(0.82+0.18*sin(2*PI*0.10*t))"
+                "0.11*sin(2*PI*110*t)+0.075*sin(2*PI*164.81*t)+"
+                "0.065*sin(2*PI*220*t)+0.045*sin(2*PI*329.63*t)+"
+                "0.035*sin(2*PI*(392+18*sin(2*PI*0.08*t))*t)+"
+                "0.028*sin(2*PI*(493.88+12*sin(2*PI*0.06*t))*t)+"
+                "0.035*exp(-mod(t,1.0)*8)*sin(2*PI*55*t)"
             )
             music_src = f"aevalsrc={music_expr}:s=44100:d={music_seconds:.3f}"
             music_cmd = [
                 "ffmpeg","-y","-threads","1","-f","lavfi","-i",music_src,
-                "-af",f"lowpass=f=1800,volume=0.10,afade=t=out:st={fade_start:.3f}:d=2",
+                "-af",f"lowpass=f=4200,volume=0.18,afade=t=out:st={fade_start:.3f}:d=2",
                 "-c:a","pcm_s16le",str(music_path)
             ]
             made = await asyncio.create_subprocess_exec(*music_cmd,stdout=asyncio.subprocess.DEVNULL,stderr=asyncio.subprocess.PIPE)
@@ -697,7 +701,7 @@ async def create_video(update, context):
         # exactement à la durée de la narration. Aucun bouclage infini d'entrée.
         audio_mix = (
             f"[1:a]anull[voice];"
-            f"[2:a]volume=0.10,apad,atrim=0:{voice_seconds:.3f},asetpts=PTS-STARTPTS[music];"
+            f"[2:a]volume=0.16,apad,atrim=0:{voice_seconds:.3f},asetpts=PTS-STARTPTS[music];"
             f"[voice][music]amix=inputs=2:duration=first:dropout_transition=2[a]"
         )
         args = ["ffmpeg","-y","-threads","1","-filter_threads","1","-i",str(joined),"-i",str(voice),"-i",str(music_path)]
