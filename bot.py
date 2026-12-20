@@ -621,12 +621,15 @@ async def create_video(update, context):
         )
         args = ["ffmpeg","-y","-threads","1","-filter_threads","1","-i",str(joined),"-i",str(voice),"-i",str(music_path)]
         args += ["-filter_complex",audio_mix,"-map","0:v","-map","[a]"]
-        args += ["-vf", subtitle_filter,"-t",f"{voice_seconds:.3f}","-r","30","-shortest","-c:v","libx264","-preset","ultrafast","-crf","30","-threads","1","-pix_fmt","yuv420p","-c:a","aac","-b:a","96k","-movflags","+faststart",str(output)]
+        # Les clips couvrent déjà la durée de la narration : éviter tpad, inutile et coûteux en ressources.
+        args += ["-vf", subtitle_filter, "-t", f"{voice_seconds:.3f}", "-r", "30", "-shortest", "-c:v", "libx264", "-threads", "1", "-preset", "ultrafast", "-crf", "30", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "96k", "-movflags", "+faststart", str(output)]
         p = await asyncio.create_subprocess_exec(*args,stdout=asyncio.subprocess.DEVNULL,stderr=asyncio.subprocess.PIPE)
         _, err = await p.communicate()
         if p.returncode:
-            diagnostic = err.decode(errors="replace")
-            raise RuntimeError(f"FFmpeg final (code {p.returncode}) : {diagnostic[:900]}\n…\n{diagnostic[-1200:]}")
+            details = err.decode(errors="ignore")
+            # Conserver aussi le début du journal : FFmpeg place souvent la vraie erreur avant la progression.
+            excerpt = details[:900] + ("\n...\n" if len(details) > 1500 else "") + details[-1200:]
+            raise RuntimeError(f"FFmpeg final (code {p.returncode}) : {excerpt[-2100:]}")
         stage = "enregistrement et envoi de la vidéo"
         final = s["folder"] / output.name
         shutil.copy2(output, final)
