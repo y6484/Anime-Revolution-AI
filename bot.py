@@ -613,7 +613,7 @@ async def create_video(update, context):
                     stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE
                 )
                 _, detect_err = await detect.communicate()
-                detected = re.findall(r"crop=(\\d+:\\d+:\\d+:\\d+)", detect_err.decode(errors="ignore"))
+                detected = re.findall(r"crop=(\d+:\d+:\d+:\d+)", detect_err.decode(errors="ignore"))
                 if detected:
                     crop_filter = "crop=" + detected[-1]
                 # Zoom manga doux et continu : rapprochement lent, sans secousse ni panoramique.
