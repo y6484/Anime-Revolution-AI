@@ -18,7 +18,7 @@ import series_engine
 
 TOKEN = os.getenv("TELEGRAM_BOT_TOKEN")
 GEMINI_KEY = os.getenv("GEMINI_API_KEY")
-GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
 GEMINI_IMAGE_MODEL = os.getenv("GEMINI_IMAGE_MODEL", "gemini-3.1-flash-image")
 DATA = Path(os.getenv("DATA_DIR", "./data"))
 MAX_PHOTOS = int(os.getenv("MAX_PHOTOS", "30"))
@@ -191,8 +191,8 @@ async def series_request(update, context, request_text, force_continue=False):
         await reply(update, "La V4 nécessite GEMINI_API_KEY pour le récit et les illustrations.")
         return
     raw = (request_text or "").strip()
-    wants_continue = force_continue or bool(re.search(r"\\b(continue|continuer|reprends|reprendre)\\b", raw, re.I))
-    title = re.sub(r"(?i)^\\s*(crée|cree|fais|faire|commence|démarre|demarre|continue|continuer|reprends|reprendre)\\s+(un\\s+)?(manga\\s+)?(récapitulatif|recapitulatif|récap|recap|vidéo|video)?\\s*(de|du|sur)?\\s*", "", raw).strip(" .,:;!?")
+    wants_continue = force_continue or bool(re.search(r"\b(continue|continuer|reprends|reprendre)\\b", raw, re.I))
+    title = re.sub(r"(?i)^\s*(crée|cree|fais|faire|commence|démarre|demarre|continue|continuer|reprends|reprendre)\\s+(un\\s+)?(manga\\s+)?(récapitulatif|recapitulatif|récap|recap|vidéo|video)?\\s*(de|du|sur)?\\s*", "", raw).strip(" .,:;!?")
     title = re.sub(r"(?i)^manga\\s+", "", title).strip()
     if not title or title.lower() in {"dernier", "mon dernier manga"}:
         saved = series_engine.latest_series(DB, uid)
@@ -205,7 +205,7 @@ async def series_request(update, context, request_text, force_continue=False):
     next_part = (previous["part"] + 1) if previous else 1
     checkpoint = previous["checkpoint"] if previous else ""
     status = await update.effective_message.reply_text(
-        f"🎬 ANIME RÉVOLUTION V4\\n{title} — partie {next_part}\\nPréparation du récit…"
+        f"🎬 ANIME RÉVOLUTION V4\n{title} — partie {next_part}\\nPréparation du récit…"
     )
     s = session(uid)
     old_photos, old_script = list(s["photos"]), s["script"]
@@ -260,7 +260,7 @@ async def receive_text(update, context):
     if re.search(r"(?i)\\b(crée|cree|commence|démarre|demarre)\\b.*\\b(manga|récap|recap|vidéo|video)\\b", text):
         await series_request(update, context, text)
         return
-    if re.match(r"(?i)^\\s*(continue|continuer|reprends|reprendre)\\s*$", text):
+    if re.match(r"(?i)^\s*(continue|continuer|reprends|reprendre)\\s*$", text):
         await series_request(update, context, text, True)
         return
     actions = {
@@ -698,6 +698,10 @@ async def create_video(update, context):
             s["photos"] = pending_series["old_photos"]
             s["script"] = pending_series["old_script"]
     except Exception as e:
+        pending_series = s.pop("series_pending", None)
+        if pending_series:
+            s["photos"] = pending_series.get("old_photos", [])
+            s["script"] = pending_series.get("old_script", "")
         print(f"[VIDEO] Échec à l’étape {stage}: {type(e).__name__}: {e}", flush=True)
         if status is not None:
             try:
