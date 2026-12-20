@@ -1,6 +1,7 @@
 import asyncio
 import base64
 import json
+import re
 import os
 import shutil
 import sqlite3
@@ -13,10 +14,12 @@ from pathlib import Path
 from telegram import BotCommand, ReplyKeyboardMarkup, Update, InlineKeyboardMarkup, InlineKeyboardButton
 from telegram.ext import Application, CommandHandler, ContextTypes, MessageHandler, CallbackQueryHandler, filters
 import supabase_backend as cloud
+import series_engine
 
 TOKEN = os.getenv("TELEGRAM_BOT_TOKEN")
 GEMINI_KEY = os.getenv("GEMINI_API_KEY")
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+GEMINI_IMAGE_MODEL = os.getenv("GEMINI_IMAGE_MODEL", "gemini-3.1-flash-image")
 DATA = Path(os.getenv("DATA_DIR", "./data"))
 MAX_PHOTOS = int(os.getenv("MAX_PHOTOS", "30"))
 MAX_MEDIA_MB = int(os.getenv("MAX_MEDIA_MB", "45"))
@@ -181,6 +184,61 @@ async def set_script(update, context):
     context.user_data["awaiting_script"] = False
     await reply(update, "✅ Narration enregistrée.")
 
+
+async def series_request(update, context, request_text, force_continue=False):
+    uid = update.effective_user.id
+    if not GEMINI_KEY:
+        await reply(update, "La V4 nécessite GEMINI_API_KEY pour le récit et les illustrations.")
+        return
+    raw = (request_text or "").strip()
+    wants_continue = force_continue or bool(re.search(r"\\b(continue|continuer|reprends|reprendre)\\b", raw, re.I))
+    title = re.sub(r"(?i)^\\s*(crée|cree|fais|faire|commence|démarre|demarre|continue|continuer|reprends|reprendre)\\s+(un\\s+)?(manga\\s+)?(récapitulatif|recapitulatif|récap|recap|vidéo|video)?\\s*(de|du|sur)?\\s*", "", raw).strip(" .,:;!?")
+    title = re.sub(r"(?i)^manga\\s+", "", title).strip()
+    if not title or title.lower() in {"dernier", "mon dernier manga"}:
+        saved = series_engine.latest_series(DB, uid)
+        if not saved:
+            await reply(update, "Aucun manga sauvegardé. Écris : Crée un récap de Black Clover.")
+            return
+        title = saved["title"]
+        wants_continue = True
+    previous = series_engine.get_series(DB, uid, title)
+    next_part = (previous["part"] + 1) if previous else 1
+    checkpoint = previous["checkpoint"] if previous else ""
+    status = await update.effective_message.reply_text(
+        f"🎬 ANIME RÉVOLUTION V4\\n{title} — partie {next_part}\\nPréparation du récit…"
+    )
+    s = session(uid)
+    old_photos, old_script = list(s["photos"]), s["script"]
+    try:
+        segment = await asyncio.to_thread(
+            series_engine.create_segment, GEMINI_KEY, GEMINI_MODEL, title, checkpoint, next_part
+        )
+        folder = s["folder"] / "series" / series_engine.key_for(title) / f"part_{next_part:03d}"
+        generated = []
+        for index, scene in enumerate(segment["scenes"], 1):
+            await status.edit_text(f"🎨 {title} — illustration {index}/4…")
+            path = folder / f"scene_{index:02d}.png"
+            await asyncio.to_thread(series_engine.generate_scene, GEMINI_KEY, GEMINI_IMAGE_MODEL, scene, path)
+            generated.append(path)
+        s["photos"] = generated
+        s["script"] = segment["narration"]
+        s["series_pending"] = {"title":title,"part":next_part,"checkpoint":segment["checkpoint"],
+                               "old_photos":old_photos,"old_script":old_script}
+        await status.edit_text(f"🎞️ Illustrations prêtes. Montage de {title}, partie {next_part}…")
+        await create_video(update, context)
+    except Exception as exc:
+        s["photos"], s["script"] = old_photos, old_script
+        s.pop("series_pending", None)
+        await status.edit_text("❌ V4 : " + str(exc)[:600])
+
+
+async def manga_command(update, context):
+    await series_request(update, context, " ".join(context.args).strip())
+
+
+async def continue_command(update, context):
+    await series_request(update, context, " ".join(context.args).strip(), True)
+
 async def receive_text(update, context):
     text = (update.message.text or "").strip()
     if context.user_data.get("awaiting_pdf_title"):
@@ -198,6 +256,12 @@ async def receive_text(update, context):
         session(update.effective_user.id)["script"] = text
         context.user_data["awaiting_script"] = False
         await reply(update, "✅ Narration enregistrée.")
+        return
+    if re.search(r"(?i)\\b(crée|cree|commence|démarre|demarre)\\b.*\\b(manga|récap|recap|vidéo|video)\\b", text):
+        await series_request(update, context, text)
+        return
+    if re.match(r"(?i)^\\s*(continue|continuer|reprends|reprendre)\\s*$", text):
+        await series_request(update, context, text, True)
         return
     actions = {
         "🤖 ANALYSE IA": ai_script, "✍️ NARRATION": set_script,
@@ -628,6 +692,11 @@ async def create_video(update, context):
         await status.edit_text("✅ Vidéo terminée !")
         with final.open("rb") as f:
             await update.effective_message.reply_video(f, supports_streaming=True, caption="🎬 Anime Révolution AI V3")
+        pending_series = s.pop("series_pending", None)
+        if pending_series:
+            series_engine.save_series(DB, uid, pending_series["title"], pending_series["part"], pending_series["checkpoint"])
+            s["photos"] = pending_series["old_photos"]
+            s["script"] = pending_series["old_script"]
     except Exception as e:
         print(f"[VIDEO] Échec à l’étape {stage}: {type(e).__name__}: {e}", flush=True)
         if status is not None:
@@ -746,8 +815,10 @@ async def version(update, context):
 
 async def post_init(app):
     db_init()
+    series_engine.init(DB)
     commands = [
         ("start", "Ouvrir le menu"), ("aide", "Afficher l’aide"),
+        ("manga", "Créer ou continuer un récap manga"), ("continue", "Continuer un manga sauvegardé"),
         ("video", "Créer automatiquement une vidéo depuis les photos"),
         ("texte", "Ajouter une narration"), ("ia", "Analyser les images"),
         ("creer", "Créer une vidéo"), ("edit", "Modifier une vidéo"),
@@ -767,6 +838,8 @@ def main():
     app = Application.builder().token(TOKEN).post_init(post_init).build()
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler("aide", help_cmd))
+    app.add_handler(CommandHandler("manga", manga_command))
+    app.add_handler(CommandHandler("continue", continue_command))
     app.add_handler(CommandHandler("video", video_command))
     app.add_handler(CommandHandler("texte", set_script))
     app.add_handler(CommandHandler("ia", ai_script))
