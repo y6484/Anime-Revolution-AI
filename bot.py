@@ -89,7 +89,7 @@ async def reply(update, text):
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.effective_message.reply_text(
-        "🎬 ANIME RÉVOLUTION AI\n\nTon studio de création : choisis une fonction ci-dessous. Pour créer une vidéo automatiquement, envoie jusqu’à 30 photos dans l’ordre puis appuie sur CRÉER VIDÉO.",
+        "🎬 ANIME RÉVOLUTION AI\n\nV4 : écris « Crée un récap de Black Clover » pour générer un récit et 4 illustrations originales. Écris « Continue Black Clover » pour reprendre sa progression. Utilise /series pour voir tes mangas sauvegardés. Tu peux aussi envoyer jusqu’à 30 photos puis utiliser /video.",
         reply_markup=KEYBOARD
     )
 
@@ -97,7 +97,7 @@ async def dashboard(update, context):
     await update.effective_message.reply_text("🌐 ANIME RÉVOLUTION AI — DASHBOARD\nChoisis une fonctionnalité :", reply_markup=KEYBOARD)
 
 async def help_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await reply(update, "Commande principale : envoie jusqu’à 30 photos dans l’ordre, puis tape /video pour créer automatiquement la vidéo avec narration française, voix, sous-titres et montage.\n\nAutres commandes : /start /ia /texte /creer /edit /pdf /qualite /voix /musique /medias /projets /reset /version. Utilise uniquement des médias dont tu as les droits.")
+    await reply(update, "V4 : « Crée un récap de Black Clover », puis « Continue Black Clover ». Chaque manga possède sa propre progression. /series affiche ta bibliothèque.\n\nAutres commandes : /manga Nom, /continue Nom, /series, /video, /ia, /texte, /creer, /edit, /pdf, /qualite, /voix, /musique, /medias, /projets, /reset, /version. Les illustrations générées sont originales.")
 
 async def create_manga_pdf(update, context):
     s = session(update.effective_user.id)
@@ -841,7 +841,7 @@ async def reset(update, context):
     await reply(update, "♻️ Session réinitialisée. Les exports enregistrés ne sont pas supprimés.")
 
 async def version(update, context):
-    await reply(update, "Anime Révolution AI V4.0.0\nCommande /video : analyse des photos, narration française, voix, sous-titres et export MP4 automatique. Jusqu’à 30 photos. Musique facultative, montage et export PDF.")
+    await reply(update, "Anime Révolution AI V4.0.0\nRécaps multi-mangas, illustrations Gemini originales, mémoire de progression indépendante, narration française, voix, sous-titres, zoom fluide et recadrage automatique.")
 
 async def post_init(app):
     db_init()
