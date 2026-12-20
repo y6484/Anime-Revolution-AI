@@ -517,63 +517,99 @@ async def on_video_choice(update, context):
         await ai_script(update, context, create_after=True)
 
 async def make_voice(text, output, voice):
-    """Generate narration with Gemini 3.8 TTS; output is a WAV file."""
-    if not GEMINI_KEY:
-        raise RuntimeError("GEMINI_API_KEY est manquante : impossible de générer la narration.")
-    selected = "Kore" if voice == "female" else "Alnilam"
-    # Ne jamais ajouter les consignes de voix au texte : Gemini pourrait les prononcer.
-    # Le timbre est choisi uniquement avec voiceName (Alnilam/Kore).
+    """Generate narration: Gemini first, then French male Edge TTS, then gTTS as last-resort fallback."""
     narration = (text or "").strip()
     if not narration:
         raise RuntimeError("La narration est vide : impossible de générer la voix.")
-    payload = {
-        "contents": [{"parts": [{"text": narration}]}],
-        "generationConfig": {
-            "responseModalities": ["AUDIO"],
-            "speechConfig": {
-                "voiceConfig": {
-                    "prebuiltVoiceConfig": {"voiceName": selected}
-                }
+    selected = "Kore" if voice == "female" else "Alnilam"
+    gemini_error = None
+
+    if GEMINI_KEY:
+        payload = {
+            "contents": [{"parts": [{"text": narration}]}],
+            "generationConfig": {
+                "responseModalities": ["AUDIO"],
+                "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": selected}}}
             }
         }
-    }
-    req = urllib.request.Request(
-        "https://generativelanguage.googleapis.com/v1beta/models/"
-        + os.getenv("GEMINI_TTS_MODEL", "gemini-3.8-flash-tts")
-        + ":generateContent",
-        data=json.dumps(payload).encode("utf-8"),
-        headers={
-            "Content-Type": "application/json",
-            "x-goog-api-key": GEMINI_KEY
-        },
-        method="POST"
-    )
+        req = urllib.request.Request(
+            "https://generativelanguage.googleapis.com/v1beta/models/"
+            + os.getenv("GEMINI_TTS_MODEL", "gemini-3.8-flash-tts") + ":generateContent",
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json", "x-goog-api-key": GEMINI_KEY},
+            method="POST"
+        )
 
-    def synthesize():
-        try:
-            with urllib.request.urlopen(req, timeout=180) as response:
-                return json.loads(response.read().decode("utf-8"))
-        except urllib.error.HTTPError as exc:
-            raw = exc.read().decode("utf-8", errors="replace")
+        def synthesize():
             try:
-                detail = json.loads(raw).get("error", {}).get("message", raw)
-            except Exception:
-                detail = raw
-            raise RuntimeError(f"Gemini TTS HTTP {exc.code}: {str(detail)[:450]}") from exc
+                with urllib.request.urlopen(req, timeout=180) as response:
+                    return json.loads(response.read().decode("utf-8"))
+            except urllib.error.HTTPError as exc:
+                raw = exc.read().decode("utf-8", errors="replace")
+                try:
+                    detail = json.loads(raw).get("error", {}).get("message", raw)
+                except Exception:
+                    detail = raw
+                raise RuntimeError(f"Gemini TTS HTTP {exc.code}: {str(detail)[:450]}") from exc
 
-    result = await asyncio.to_thread(synthesize)
+        try:
+            result = await asyncio.to_thread(synthesize)
+            audio = result["candidates"][0]["content"]["parts"][0]["inlineData"]["data"]
+            audio_bytes = base64.b64decode(audio, validate=True)
+            if len(audio_bytes) < 1000:
+                raise RuntimeError("Le fichier audio Gemini est vide ou incomplet.")
+            output.write_bytes(audio_bytes)
+            print(f"[TTS] Gemini voice={selected}, WAV={output.stat().st_size} bytes", flush=True)
+            return
+        except Exception as exc:
+            gemini_error = str(exc)
+            print(f"[TTS] Gemini indisponible, bascule locale/web: {gemini_error[:250]}", flush=True)
+
+    # Edge TTS supplies a selectable French male voice. If its service is unavailable,
+    # gTTS is a final fallback so the video can still be rendered.
+    mp3 = output.with_suffix(".fallback.mp3")
     try:
-        audio = result["candidates"][0]["content"]["parts"][0]["inlineData"]["data"]
-        audio_bytes = base64.b64decode(audio, validate=True)
-    except Exception as exc:
-        message = (result.get("error") or {}).get("message") or "aucune donnée audio dans candidates[0].content.parts"
-        raise RuntimeError(f"Réponse audio Gemini invalide : {str(message)[:350]}") from exc
-    if len(audio_bytes) < 1000:
-        raise RuntimeError("Le fichier audio Gemini est vide ou incomplet.")
-    output.write_bytes(audio_bytes)
-    if not output.exists() or output.stat().st_size < 1000:
-        raise RuntimeError("Impossible d'enregistrer la narration Gemini.")
-    print(f"[TTS] Gemini voice={selected}, WAV={output.stat().st_size} bytes", flush=True)
+        import edge_tts
+        edge_voice = "fr-FR-HenriNeural" if voice != "female" else "fr-FR-DeniseNeural"
+        communicate = edge_tts.Communicate(narration, edge_voice)
+        await communicate.save(str(mp3))
+        if not mp3.exists() or mp3.stat().st_size < 1000:
+            raise RuntimeError("Edge TTS n'a pas produit de fichier audio valide.")
+        proc = await asyncio.create_subprocess_exec(
+            "ffmpeg", "-y", "-i", str(mp3), "-ac", "1", "-ar", "24000", str(output),
+            stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE
+        )
+        _, err = await proc.communicate()
+        if proc.returncode:
+            raise RuntimeError(err.decode(errors="ignore")[-400:])
+        mp3.unlink(missing_ok=True)
+        print(f"[TTS] Edge voice={edge_voice}, WAV={output.stat().st_size} bytes", flush=True)
+        return
+    except Exception as edge_error:
+        print(f"[TTS] Edge indisponible: {str(edge_error)[:250]}", flush=True)
+        mp3.unlink(missing_ok=True)
+
+    try:
+        from gtts import gTTS
+        mp3 = output.with_suffix(".gtts.mp3")
+        await asyncio.to_thread(lambda: gTTS(text=narration, lang="fr").save(str(mp3)))
+        proc = await asyncio.create_subprocess_exec(
+            "ffmpeg", "-y", "-i", str(mp3), "-ac", "1", "-ar", "24000", str(output),
+            stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE
+        )
+        _, err = await proc.communicate()
+        if proc.returncode or not output.exists() or output.stat().st_size < 1000:
+            raise RuntimeError(err.decode(errors="ignore")[-400:] or "Conversion audio impossible.")
+        mp3.unlink(missing_ok=True)
+        print("[TTS] gTTS fallback (voix française standard)", flush=True)
+        return
+    except Exception as fallback_error:
+        mp3.unlink(missing_ok=True)
+        raise RuntimeError(
+            "Gemini TTS a atteint son quota; Edge TTS et gTTS ont aussi échoué. "
+            f"Gemini: {str(gemini_error)[:180] if gemini_error else 'indisponible'}. "
+            f"Repli: {str(fallback_error)[:250]}"
+        ) from fallback_error
 
 def duration(path):
     out = run("ffprobe","-v","error","-show_entries","format=duration","-of","csv=p=0",str(path))
