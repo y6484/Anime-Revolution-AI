@@ -41,6 +41,14 @@ def save_series(db_path, user_id, title, part, checkpoint):
             part=excluded.part,checkpoint=excluded.checkpoint,updated_at=CURRENT_TIMESTAMP""",
             (int(user_id),key_for(title),title,int(part),checkpoint[:4000]))
 
+
+def list_series(db_path, user_id):
+    init(db_path)
+    with sqlite3.connect(db_path) as con:
+        rows = con.execute("SELECT title,part FROM manga_series WHERE user_id=? ORDER BY updated_at DESC",
+                           (int(user_id),)).fetchall()
+    return rows
+
 def _post(url, key, payload, timeout):
     req=urllib.request.Request(url+"?key="+key,data=json.dumps(payload).encode(),
         headers={"Content-Type":"application/json"},method="POST")
