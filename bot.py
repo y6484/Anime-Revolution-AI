@@ -637,9 +637,9 @@ async def create_video(update, context):
                 vf = (
                     (crop_filter + ",") if crop_filter else ""
                 ) + (
-                    f"scale={target_w * 2}:{target_h * 2}:"
+                    f"scale={target_w}:{target_h}:
                     f"force_original_aspect_ratio=increase:flags=lanczos,"
-                    f"crop={target_w * 2}:{target_h * 2},setsar=1,"
+                    f"crop={target_w}:{target_h},setsar=1,
                     f"zoompan=z='{zoom_expr}':"
                     f"x='{x_expr}':"
                     f"y='{y_expr}':"
@@ -650,7 +650,10 @@ async def create_video(update, context):
             proc = await asyncio.create_subprocess_exec(*cmd,stdout=asyncio.subprocess.DEVNULL,stderr=asyncio.subprocess.PIPE)
             _, err = await proc.communicate()
             if proc.returncode:
-                raise RuntimeError(err.decode(errors="ignore")[-500:])
+                code = proc.returncode
+                detail = err.decode(errors="ignore")[-900:].strip()
+                reason = " — processus tué (SIGKILL), possible limite mémoire/ressources de l'hébergeur" if code == -9 else ""
+                raise RuntimeError(f"FFmpeg média {i+1}/{len(media)} — code {code}{reason}: " + (detail or "aucun détail FFmpeg; vérifier les limites de l'hébergeur"))
             clips.append(clip)
             await status.edit_text(f"🎞️ Montage : {i+1}/{len(media)} éléments traités…")
         stage = "assemblage des séquences"
@@ -660,7 +663,10 @@ async def create_video(update, context):
         p = await asyncio.create_subprocess_exec("ffmpeg","-y","-threads","1","-f","concat","-safe","0","-i",str(concat),"-c","copy",str(joined),stdout=asyncio.subprocess.DEVNULL,stderr=asyncio.subprocess.PIPE)
         _, err = await p.communicate()
         if p.returncode:
-            raise RuntimeError(err.decode(errors="ignore")[-500:])
+            code = p.returncode
+            detail = err.decode(errors="ignore")[-900:].strip()
+            reason = " — processus tué (SIGKILL), possible limite mémoire/ressources de l'hébergeur" if code == -9 else ""
+            raise RuntimeError(f"FFmpeg assemblage — code {code}{reason}: " + (detail or "aucun détail FFmpeg"))
         stage = "préparation des sous-titres et de la vidéo finale"
         output = work / "anime_revolution_v3.mp4"
         subtitle_file = work / "captions.ass"
@@ -704,7 +710,8 @@ async def create_video(update, context):
             details = err.decode(errors="ignore")
             # Conserver aussi le début du journal : FFmpeg place souvent la vraie erreur avant la progression.
             excerpt = details[:900] + ("\n...\n" if len(details) > 1500 else "") + details[-1200:]
-            raise RuntimeError(f"FFmpeg final (code {p.returncode}) : {excerpt[-2100:]}")
+            reason = " — processus tué (SIGKILL), possible limite mémoire/ressources de l'hébergeur" if p.returncode == -9 else ""
+            raise RuntimeError(f"FFmpeg final (code {p.returncode}){reason} : " + (excerpt[-1500:] or "aucun détail FFmpeg"))
         stage = "enregistrement et envoi de la vidéo"
         final = s["folder"] / output.name
         shutil.copy2(output, final)
