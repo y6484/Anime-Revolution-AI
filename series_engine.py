@@ -61,16 +61,37 @@ def _post(url, key, payload, timeout):
         except Exception: pass
         raise RuntimeError(f"Gemini HTTP {exc.code}: {str(detail)[:450]}") from None
 
-def create_segment(api_key, model, title, checkpoint, part):
-    continuity=("Continue exactement après ce dernier point validé, sans le répéter : "+checkpoint) if checkpoint else "Commence au début de l'histoire."
-    prompt=f"""Crée un récap narratif original en français pour {title}, partie {part}.
+def _reference_image_parts(paths, limit=8):
+    """Prepare ordered manga-page references as compact JPEG parts for Gemini."""
+    from PIL import Image
+    parts = []
+    for source in list(paths or [])[:limit]:
+        try:
+            with Image.open(source) as image:
+                image = image.convert("RGB")
+                image.thumbnail((1024, 1024))
+                import io
+                buffer = io.BytesIO()
+                image.save(buffer, format="JPEG", quality=82, optimize=True)
+                parts.append({"inlineData": {"mimeType": "image/jpeg",
+                                             "data": base64.b64encode(buffer.getvalue()).decode("ascii")}})
+        except Exception:
+            continue
+    return parts
+
+
+def create_segment(api_key, model, title, checkpoint, part, reference_images=None):
+    continuity=("Continue exactement après ce dernier point validé, sans le répéter : "+checkpoint) if checkpoint else "Commence au début de l'histoire visible dans les pages fournies."
+    prompt=f"""Crée un récap narratif fidèle en français pour {title}, partie {part}.
 {continuity}
-Raconte une portion consécutive connue de l'histoire, sans inventer d'événements et sans recopier de dialogues. Si tu n'es pas sûr de la suite canonique, dis-le clairement au lieu d'inventer. Narration 140 à 180 mots, accroche naturelle, pas de commentaire sur les images.
-Fournis exactement 4 descriptions de scènes dans l'ordre, pour des illustrations verticales 9:16 de style animation japonaise cinématographique. Les personnages visuels doivent être des designs originaux non copiés des designs officiels; aucune page manga, bulle, lettre ou logo.
-Le checkpoint doit décrire précisément le dernier événement raconté.
+Les images jointes sont les pages du manga envoyées par l'utilisateur, dans l'ordre. Lis-les pour identifier les personnages, leurs vêtements, leurs traits distinctifs, leurs pouvoirs, le lieu et les événements. Raconte uniquement les événements que les pages permettent de comprendre; n'invente pas la suite. Si les pages ne suffisent pas, limite le récit à ce qui est visible et indique clairement ce qui manque.
+Narration de 140 à 180 mots, naturelle et dynamique, sans présenter le narrateur et sans décrire les images.
+Fournis exactement 4 descriptions de scènes dans l'ordre du récit. Chaque scène doit être une nouvelle illustration verticale 9:16 en couleur, avec rendu anime/manga cinématographique : cadrages variés, gros plans expressifs, plans larges, éclairage dramatique, décors détaillés et action lisible. Respecte l'apparence reconnaissable des personnages visibles dans les pages de référence (visage, coiffure, vêtements, signes distinctifs et pouvoirs) et garde la même apparence d'une scène à l'autre. Crée de nouvelles compositions cinématographiques qui illustrent les événements; ne reproduis pas exactement une page ou une case, et n'ajoute ni bulle, ni texte, ni logo.
+Le checkpoint doit décrire précisément le dernier événement raconté, pour reprendre ensuite sans répétition.
 Retourne uniquement un JSON valide : {{ "narration": "...", "scenes": ["...","...","...","..."], "checkpoint": "..." }}"""
+    parts = [{"text": prompt}] + _reference_image_parts(reference_images, limit=8)
     data=_post(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",api_key,
-        {"contents":[{"parts":[{"text":prompt}]}],"generationConfig":{"responseMimeType":"application/json","temperature":0.4}},120)
+        {"contents":[{"parts":parts}],"generationConfig":{"responseMimeType":"application/json","temperature":0.3}},120)
     try:
         obj=json.loads(data["candidates"][0]["content"]["parts"][0]["text"])
         if len(obj["scenes"])!=4 or not obj["narration"] or not obj["checkpoint"]: raise ValueError("champs incomplets")
@@ -78,12 +99,15 @@ Retourne uniquement un JSON valide : {{ "narration": "...", "scenes": ["...","..
     except Exception as exc:
         raise RuntimeError("Scénario V4 invalide : "+str(exc)[:200]) from None
 
-def generate_scene(api_key, model, description, output):
-    prompt=("Illustration verticale 9:16 originale, style animation japonaise cinématographique. "+
-        description+" Personnages aux designs originaux non identifiables, sans copier un manga existant. "+
-        "Composition claire, sujet lisible, décor détaillé, aucune écriture, bulle, logo ou filigrane.")
+
+def generate_scene(api_key, model, description, output, reference_images=None):
+    prompt=("Crée une nouvelle illustration verticale 9:16 en couleur, comme un plan d'un anime japonais cinématographique haut de gamme. "+
+        "Les images jointes sont les références visuelles originales fournies par l'utilisateur. Respecte fidèlement l'identité visuelle des personnages qui y apparaissent : visage, coiffure, vêtements, proportions, signes distinctifs et pouvoirs. Garde ces caractéristiques cohérentes dans toutes les scènes. "+
+        "Ne recopie pas la page ou la case : réinterprète l'événement en une nouvelle composition de cinéma, avec cadrage rapproché ou large adapté à l'action, expressions fortes, éclairage soigné, profondeur et décor détaillé. "+
+        description+" Image propre et lisible, sans bulle, texte, sous-titre, logo ni filigrane.")
+    parts = [{"text": prompt}] + _reference_image_parts(reference_images, limit=6)
     data=_post(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",api_key,{
-        "contents":[{"parts":[{"text":prompt}]}],
+        "contents":[{"parts":parts}],
         "generationConfig":{"responseModalities":["TEXT","IMAGE"],"imageConfig":{"aspectRatio":"9:16","imageSize":"1K"}}
     },240)
     for candidate in data.get("candidates",[]):
