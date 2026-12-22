@@ -648,19 +648,8 @@ async def create_video(update, context):
                 vf = f"scale={target_w}:{target_h}:force_original_aspect_ratio=increase,crop={target_w}:{target_h},setsar=1"
                 cmd = ["ffmpeg","-y","-threads","1","-filter_threads","1","-i",str(src),"-t",str(per),"-vf",vf,"-an","-r","30","-c:v","libx264","-preset","ultrafast","-crf","30","-pix_fmt","yuv420p",str(clip)]
             else:
-                # Détection des bandes noires intégrées aux captures avant le recadrage vertical.
-                crop_filter = None
-                detect = await asyncio.create_subprocess_exec(
-                    "ffmpeg", "-hide_banner", "-i", str(src),
-                    "-vf", "cropdetect=limit=0.06:round=2:reset=0",
-                    "-frames:v", "1", "-f", "null", "-",
-                    stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE
-                )
-                _, detect_err = await detect.communicate()
-                detected = re.findall(r"crop=(\d+:\d+:\d+:\d+)", detect_err.decode(errors="ignore"))
-                if detected:
-                    crop_filter = "crop=" + detected[-1]
-                # Zoom progressif uniquement : cadrage centré, sans panoramique ni tremblement.
+                # Traitement léger : pas de seconde lecture cropdetect, qui peut coûter cher
+                # en mémoire sur les grandes pages manga. Recadrage vertical centré + zoom doux.
                 frames = max(2, round(per * 30))
                 progress = f"min(on/{frames - 1},1)"
                 eased = f"(({progress})*({progress})*(3-2*({progress})))"
@@ -668,12 +657,9 @@ async def create_video(update, context):
                 x_expr = "iw/2-(iw/zoom/2)"
                 y_expr = "ih/2-(ih/zoom/2)"
                 vf = (
-                    (crop_filter + ",") if crop_filter else ""
-                ) + (
                     f"scale={target_w}:{target_h}:"
-                    f"force_original_aspect_ratio=increase:flags=lanczos,"
+                    f"force_original_aspect_ratio=increase:flags=fast_bilinear,"
                     f"crop={target_w}:{target_h},setsar=1,"
-                    f"eq=contrast=1.04:saturation=1.12,"
                     f"zoompan=z='{zoom_expr}':"
                     f"x='{x_expr}':"
                     f"y='{y_expr}':"
