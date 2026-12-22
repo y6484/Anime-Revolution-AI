@@ -10,6 +10,7 @@ import tempfile
 import urllib.error
 import urllib.request
 from pathlib import Path
+from PIL import Image
 
 from telegram import BotCommand, ReplyKeyboardMarkup, Update, InlineKeyboardMarkup, InlineKeyboardButton
 from telegram.ext import Application, CommandHandler, ContextTypes, MessageHandler, CallbackQueryHandler, filters
@@ -648,8 +649,20 @@ async def create_video(update, context):
                 vf = f"scale={target_w}:{target_h}:force_original_aspect_ratio=increase,crop={target_w}:{target_h},setsar=1"
                 cmd = ["ffmpeg","-y","-threads","1","-filter_threads","1","-i",str(src),"-t",str(per),"-vf",vf,"-an","-r","30","-c:v","libx264","-preset","ultrafast","-crf","30","-pix_fmt","yuv420p",str(clip)]
             else:
-                # Traitement léger : pas de seconde lecture cropdetect, qui peut coûter cher
-                # en mémoire sur les grandes pages manga. Recadrage vertical centré + zoom doux.
+                # Réduit les très grandes images avant FFmpeg : certains hébergeurs
+                # tuent le processus quand une page manga haute résolution est décodée.
+                ffmpeg_src = src
+                prepared = work / f"prepared_{i:03d}.jpg"
+                try:
+                    with Image.open(src) as image:
+                        image = image.convert("RGB")
+                        image.thumbnail((900, 1600), Image.Resampling.BILINEAR)
+                        image.save(prepared, "JPEG", quality=86, optimize=False)
+                    ffmpeg_src = prepared
+                except Exception:
+                    # En cas de format non pris en charge par Pillow, garder la source.
+                    pass
+                # Recadrage vertical centré + zoom doux, sans mouvement latéral.
                 frames = max(2, round(per * 30))
                 progress = f"min(on/{frames - 1},1)"
                 eased = f"(({progress})*({progress})*(3-2*({progress})))"
@@ -666,7 +679,7 @@ async def create_video(update, context):
                     f"d=1:s={target_w}x{target_h}:fps=30,"
                     f"setsar=1,format=yuv420p"
                 )
-                cmd = ["ffmpeg","-y","-threads","1","-filter_threads","1","-loop","1","-framerate","30","-i",str(src),"-vf",vf,"-frames:v",str(frames),"-an","-r","30","-c:v","libx264","-preset","ultrafast","-crf","30","-pix_fmt","yuv420p",str(clip)]
+                cmd = ["ffmpeg","-y","-threads","1","-filter_threads","1","-loop","1","-framerate","30","-i",str(ffmpeg_src),"-vf",vf,"-frames:v",str(frames),"-an","-r","30","-c:v","libx264","-preset","ultrafast","-crf","30","-pix_fmt","yuv420p",str(clip)]
             proc = await asyncio.create_subprocess_exec(*cmd,stdout=asyncio.subprocess.DEVNULL,stderr=asyncio.subprocess.PIPE)
             _, err = await proc.communicate()
             if proc.returncode:
