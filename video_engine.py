@@ -1,0 +1,90 @@
+"""Low-memory video assembly helpers for Anime Revolution AI.
+
+This module keeps FFmpeg as the codec engine while preparing oversized
+manga pages with Pillow before FFmpeg decodes them.
+"""
+import asyncio
+from pathlib import Path
+
+from PIL import Image
+
+
+class VideoEngine:
+    def __init__(self, work_dir, width=720, height=1280, fps=30, zoom=0.12):
+        self.work_dir = Path(work_dir)
+        self.width = int(width)
+        self.height = int(height)
+        self.fps = int(fps)
+        self.zoom = float(zoom)
+
+    def prepare_image(self, source, index):
+        """Create a small RGB JPEG to cap FFmpeg's input memory use."""
+        source = Path(source)
+        prepared = self.work_dir / f"prepared_{index:03d}.jpg"
+        try:
+            with Image.open(source) as image:
+                image = image.convert("RGB")
+                image.thumbnail((900, 1600), Image.Resampling.BILINEAR)
+                image.save(prepared, "JPEG", quality=86, optimize=False)
+            return prepared
+        except Exception:
+            # Keep compatibility with unusual formats Pillow cannot decode.
+            return source
+
+    def image_command(self, source, index, seconds, output):
+        source = self.prepare_image(source, index)
+        frames = max(2, round(float(seconds) * self.fps))
+        progress = f"min(on/{frames - 1},1)"
+        eased = f"(({progress})*({progress})*(3-2*({progress})))"
+        zoom_expr = f"1+{self.zoom}*{eased}"
+        x_expr = "iw/2-(iw/zoom/2)"
+        y_expr = "ih/2-(ih/zoom/2)"
+        vf = (
+            f"scale={self.width}:{self.height}:"
+            "force_original_aspect_ratio=increase:flags=fast_bilinear,"
+            f"crop={self.width}:{self.height},setsar=1,"
+            f"zoompan=z='{zoom_expr}':x='{x_expr}':y='{y_expr}':"
+            f"d=1:s={self.width}x{self.height}:fps={self.fps},"
+            "setsar=1,format=yuv420p"
+        )
+        return [
+            "ffmpeg", "-y", "-threads", "1", "-filter_threads", "1",
+            "-loop", "1", "-framerate", str(self.fps), "-i", str(source),
+            "-vf", vf, "-frames:v", str(frames), "-an", "-r", str(self.fps),
+            "-c:v", "libx264", "-preset", "ultrafast", "-crf", "30",
+            "-pix_fmt", "yuv420p", str(output),
+        ]
+
+    def video_command(self, source, seconds, output):
+        vf = (
+            f"scale={self.width}:{self.height}:"
+            "force_original_aspect_ratio=increase:flags=fast_bilinear,"
+            f"crop={self.width}:{self.height},setsar=1,format=yuv420p"
+        )
+        return [
+            "ffmpeg", "-y", "-threads", "1", "-filter_threads", "1",
+            "-i", str(source), "-t", str(float(seconds)), "-vf", vf,
+            "-an", "-r", str(self.fps), "-c:v", "libx264",
+            "-preset", "ultrafast", "-crf", "30", "-pix_fmt", "yuv420p",
+            str(output),
+        ]
+
+    async def run(self, command, label):
+        process = await asyncio.create_subprocess_exec(
+            *command,
+            stdout=asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        _, stderr = await process.communicate()
+        if process.returncode:
+            code = process.returncode
+            detail = stderr.decode(errors="ignore")[-900:].strip()
+            reason = (
+                " — processus tué (SIGKILL), limite mémoire/ressources probable"
+                if code == -9 else ""
+            )
+            raise RuntimeError(
+                f"FFmpeg {label} — code {code}{reason}: "
+                + (detail or "aucun détail FFmpeg")
+            )
+        return True
