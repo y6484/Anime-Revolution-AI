@@ -660,16 +660,13 @@ async def create_video(update, context):
                 detected = re.findall(r"crop=(\d+:\d+:\d+:\d+)", detect_err.decode(errors="ignore"))
                 if detected:
                     crop_filter = "crop=" + detected[-1]
-                # Mouvement cinématique : zoom progressif + léger panoramique alterné.
-                # Chaque image bouge dans une direction différente pour éviter un diaporama statique.
+                # Zoom progressif uniquement : cadrage centré, sans panoramique ni tremblement.
                 frames = max(2, round(per * 30))
                 progress = f"min(on/{frames - 1},1)"
                 eased = f"(({progress})*({progress})*(3-2*({progress})))"
-                zoom_expr = f"1+0.18*{eased}"
-                pan_x = 0.035 if i % 2 == 0 else -0.035
-                pan_y = 0.018 if i % 4 < 2 else -0.018
-                x_expr = f"iw/2-(iw/zoom/2)+({pan_x})*iw*({progress}-0.5)"
-                y_expr = f"ih/2-(ih/zoom/2)+({pan_y})*ih*({progress}-0.5)"
+                zoom_expr = f"1+0.12*{eased}"
+                x_expr = "iw/2-(iw/zoom/2)"
+                y_expr = "ih/2-(ih/zoom/2)"
                 vf = (
                     (crop_filter + ",") if crop_filter else ""
                 ) + (
