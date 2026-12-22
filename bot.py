@@ -435,7 +435,7 @@ ScaledBorderAndShadow: yes
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Default,DejaVu Sans,46,&H00FFFFFF,&H0000D7FF,&H00000000,&HA0000000,-1,0,0,0,100,100,0,0,1,3.5,1.5,2,48,48,300,1
+Style: Default,DejaVu Sans,48,&H000000FF,&H00FFFFFF,&H00000000,&HA0000000,-1,0,0,0,100,100,0,0,1,4.5,2,2,42,42,285,1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
@@ -646,20 +646,23 @@ async def create_video(update, context):
                 detected = re.findall(r"crop=(\d+:\d+:\d+:\d+)", detect_err.decode(errors="ignore"))
                 if detected:
                     crop_filter = "crop=" + detected[-1]
-                # Zoom manga doux et continu : rapprochement lent, sans secousse ni panoramique.
-                # La courbe smoothstep ralentit naturellement au début et à la fin.
+                # Mouvement cinématique : zoom progressif + léger panoramique alterné.
+                # Chaque image bouge dans une direction différente pour éviter un diaporama statique.
                 frames = max(2, round(per * 30))
                 progress = f"min(on/{frames - 1},1)"
-                # Zoom cinématographique progressif (12 %) avec easing smoothstep, sans secousse.
-                zoom_expr = f"1+0.20*(({progress})*({progress})*(3-2*({progress})))"
-                x_expr = "iw/2-(iw/zoom/2)"
-                y_expr = "ih/2-(ih/zoom/2)"
+                eased = f"(({progress})*({progress})*(3-2*({progress})))"
+                zoom_expr = f"1+0.18*{eased}"
+                pan_x = 0.035 if i % 2 == 0 else -0.035
+                pan_y = 0.018 if i % 4 < 2 else -0.018
+                x_expr = f"iw/2-(iw/zoom/2)+({pan_x})*iw*({progress}-0.5)"
+                y_expr = f"ih/2-(ih/zoom/2)+({pan_y})*ih*({progress}-0.5)"
                 vf = (
                     (crop_filter + ",") if crop_filter else ""
                 ) + (
                     f"scale={target_w}:{target_h}:"
                     f"force_original_aspect_ratio=increase:flags=lanczos,"
                     f"crop={target_w}:{target_h},setsar=1,"
+                    f"eq=contrast=1.04:saturation=1.12,"
                     f"zoompan=z='{zoom_expr}':"
                     f"x='{x_expr}':"
                     f"y='{y_expr}':"
