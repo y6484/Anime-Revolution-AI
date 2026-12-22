@@ -10,13 +10,13 @@ import tempfile
 import urllib.error
 import urllib.request
 from pathlib import Path
-from PIL import Image
 
 from telegram import BotCommand, ReplyKeyboardMarkup, Update, InlineKeyboardMarkup, InlineKeyboardButton
 from telegram.ext import Application, CommandHandler, ContextTypes, MessageHandler, CallbackQueryHandler, filters
 from telegram.request import HTTPXRequest
 import supabase_backend as cloud
 import series_engine
+import video_engine
 
 TOKEN = os.getenv("TELEGRAM_BOT_TOKEN")
 GEMINI_KEY = os.getenv("GEMINI_API_KEY")
@@ -635,58 +635,21 @@ async def create_video(update, context):
         await make_voice(s["script"], voice, s["voice"])
         inputs = []
         clips = []
-        # Export vertical dans tous les cas, même avec des vidéos sources.
+        # Moteur de montage dédié : préparation des images + encodage FFmpeg léger.
         target_w, target_h = (720,1280) if s["quality"] == "720" else (1080,1920)
+        engine = video_engine.VideoEngine(work, width=target_w, height=target_h, fps=30, zoom=0.12)
         media = s["photos"] + s["videos"]
-        # La durée de chaque case suit la durée de la narration répartie entre les médias.
-        # On garde la narration entière : environ 2,3 s par case avec 30 images / 70 s de voix.
         voice_seconds = duration(voice)
         per = max(0.1, voice_seconds / max(1, len(media)))
         for i, src in enumerate(media):
             stage = f"encodage du média {i+1}/{len(media)}"
             clip = work / f"part_{i:03d}.mp4"
             if src.suffix.lower() in {".mp4",".mov",".mkv",".webm"}:
-                vf = f"scale={target_w}:{target_h}:force_original_aspect_ratio=increase,crop={target_w}:{target_h},setsar=1"
-                cmd = ["ffmpeg","-y","-threads","1","-filter_threads","1","-i",str(src),"-t",str(per),"-vf",vf,"-an","-r","30","-c:v","libx264","-preset","ultrafast","-crf","30","-pix_fmt","yuv420p",str(clip)]
+                cmd = engine.video_command(src, per, clip)
             else:
-                # Réduit les très grandes images avant FFmpeg : certains hébergeurs
-                # tuent le processus quand une page manga haute résolution est décodée.
-                ffmpeg_src = src
-                prepared = work / f"prepared_{i:03d}.jpg"
-                try:
-                    with Image.open(src) as image:
-                        image = image.convert("RGB")
-                        image.thumbnail((900, 1600), Image.Resampling.BILINEAR)
-                        image.save(prepared, "JPEG", quality=86, optimize=False)
-                    ffmpeg_src = prepared
-                except Exception:
-                    # En cas de format non pris en charge par Pillow, garder la source.
-                    pass
-                # Recadrage vertical centré + zoom doux, sans mouvement latéral.
-                frames = max(2, round(per * 30))
-                progress = f"min(on/{frames - 1},1)"
-                eased = f"(({progress})*({progress})*(3-2*({progress})))"
-                zoom_expr = f"1+0.12*{eased}"
-                x_expr = "iw/2-(iw/zoom/2)"
-                y_expr = "ih/2-(ih/zoom/2)"
-                vf = (
-                    f"scale={target_w}:{target_h}:"
-                    f"force_original_aspect_ratio=increase:flags=fast_bilinear,"
-                    f"crop={target_w}:{target_h},setsar=1,"
-                    f"zoompan=z='{zoom_expr}':"
-                    f"x='{x_expr}':"
-                    f"y='{y_expr}':"
-                    f"d=1:s={target_w}x{target_h}:fps=30,"
-                    f"setsar=1,format=yuv420p"
-                )
-                cmd = ["ffmpeg","-y","-threads","1","-filter_threads","1","-loop","1","-framerate","30","-i",str(ffmpeg_src),"-vf",vf,"-frames:v",str(frames),"-an","-r","30","-c:v","libx264","-preset","ultrafast","-crf","30","-pix_fmt","yuv420p",str(clip)]
-            proc = await asyncio.create_subprocess_exec(*cmd,stdout=asyncio.subprocess.DEVNULL,stderr=asyncio.subprocess.PIPE)
-            _, err = await proc.communicate()
-            if proc.returncode:
-                code = proc.returncode
-                detail = err.decode(errors="ignore")[-900:].strip()
-                reason = " — processus tué (SIGKILL), possible limite mémoire/ressources de l'hébergeur" if code == -9 else ""
-                raise RuntimeError(f"FFmpeg média {i+1}/{len(media)} — code {code}{reason}: " + (detail or "aucun détail FFmpeg; vérifier les limites de l'hébergeur"))
+                cmd = engine.image_command(src, i, per, clip)
+            await engine.run(cmd, f"média {i+1}/{len(media)}")
+            await status.edit_text(f"🎞️ Montage : {i+1}/{len(media)} éléments traités…")
             clips.append(clip)
             await status.edit_text(f"🎞️ Montage : {i+1}/{len(media)} éléments traités…")
         stage = "assemblage des séquences"
