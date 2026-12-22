@@ -649,7 +649,6 @@ async def create_video(update, context):
             else:
                 cmd = engine.image_command(src, i, per, clip)
             await engine.run(cmd, f"média {i+1}/{len(media)}")
-            await status.edit_text(f"🎞️ Montage : {i+1}/{len(media)} éléments traités…")
             clips.append(clip)
             await status.edit_text(f"🎞️ Montage : {i+1}/{len(media)} éléments traités…")
         stage = "assemblage des séquences"
