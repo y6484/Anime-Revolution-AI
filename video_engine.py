@@ -16,6 +16,10 @@ class VideoEngine:
         self.height = int(height)
         self.fps = int(fps)
         self.zoom = float(zoom)
+        # Give zoompan extra source pixels so its centered crop can move
+        # smoothly instead of rounding against an input exactly the output size.
+        self.motion_width = max(900, round(self.width * 1.25))
+        self.motion_height = max(1600, round(self.height * 1.25))
 
     def prepare_image(self, source, index):
         """Create a small RGB JPEG to cap FFmpeg's input memory use."""
@@ -24,7 +28,7 @@ class VideoEngine:
         try:
             with Image.open(source) as image:
                 image = image.convert("RGB")
-                image.thumbnail((900, 1600), Image.Resampling.BILINEAR)
+                image.thumbnail((self.motion_width, self.motion_height), Image.Resampling.BILINEAR)
                 image.save(prepared, "JPEG", quality=86, optimize=False)
             return prepared
         except Exception:
@@ -40,11 +44,12 @@ class VideoEngine:
         x_expr = "iw/2-(iw/zoom/2)"
         y_expr = "ih/2-(ih/zoom/2)"
         vf = (
-            f"scale={self.width}:{self.height}:"
-            "force_original_aspect_ratio=increase:flags=fast_bilinear,"
-            f"crop={self.width}:{self.height},setsar=1,"
+            f"scale={self.motion_width}:{self.motion_height}:"
+            "force_original_aspect_ratio=increase:flags=bilinear,"
+            f"crop={self.motion_width}:{self.motion_height},setsar=1,"
             f"zoompan=z='{zoom_expr}':x='{x_expr}':y='{y_expr}':"
-            f"d=1:s={self.width}x{self.height}:fps={self.fps},"
+            f"d=1:s={self.width}x{self.height}:fps={self.fps}:"
+            "sws_flags=bilinear,"
             "setsar=1,format=yuv420p"
         )
         return [
