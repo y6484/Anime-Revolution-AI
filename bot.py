@@ -388,12 +388,26 @@ async def ai_script(update, context, automatic=False, create_after=False):
         parts.append({"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(raw).decode()}})
     payload = json.dumps({"contents":[{"parts":parts}]}).encode()
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent?key={GEMINI_KEY}"
-    req = urllib.request.Request(url, data=payload, headers={"Content-Type":"application/json"})
     def ask():
+        req = urllib.request.Request(url, data=payload, headers={"Content-Type":"application/json"})
         with urllib.request.urlopen(req, timeout=75) as r:
             return json.loads(r.read())
     try:
-        result = await asyncio.to_thread(ask)
+        # Gemini peut renvoyer 503 lors d'un pic de trafic.
+        # Réessayer progressivement, sans relancer les erreurs de quota 429.
+        result = None
+        for attempt, delay in enumerate((0, 4, 10, 20), 1):
+            if delay:
+                await status.edit_text(f"🤖 Serveur IA momentanément chargé. Nouvelle tentative {attempt}/4…")
+                await asyncio.sleep(delay)
+            try:
+                result = await asyncio.to_thread(ask)
+                break
+            except urllib.error.HTTPError as retry_error:
+                if retry_error.code not in (500, 502, 503, 504) or attempt == 4:
+                    raise
+        if result is None:
+            raise RuntimeError("Gemini n'a pas renvoyé de réponse après plusieurs tentatives.")
         s["script"] = result["candidates"][0]["content"]["parts"][0]["text"].strip()[:MAX_SCRIPT]
         if create_after:
             await status.edit_text("✅ Narration créée. Préparation de la voix et du montage…")
