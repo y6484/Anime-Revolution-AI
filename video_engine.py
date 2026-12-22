@@ -49,7 +49,6 @@ class VideoEngine:
             f"crop={self.motion_width}:{self.motion_height},setsar=1,"
             f"zoompan=z='{zoom_expr}':x='{x_expr}':y='{y_expr}':"
             f"d=1:s={self.width}x{self.height}:fps={self.fps}:"
-            "sws_flags=bilinear,"
             "setsar=1,format=yuv420p"
         )
         return [
