@@ -1,0 +1,52 @@
+name: Python and FFmpeg checks
+
+on:
+  push:
+    branches: [main, fusion-claude-engine]
+  pull_request:
+    branches: [main]
+
+jobs:
+  quality:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+      - name: Install FFmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg fonts-dejavu-core
+      - name: Check Python syntax
+        run: python -m compileall -q bot.py video_engine.py series_engine.py supabase_backend.py
+      - name: Render a short sample with the low-memory engine
+        run: |
+          python - <<'PY'
+          import subprocess
+          import tempfile
+          from pathlib import Path
+          from PIL import Image
+          from video_engine import VideoEngine
+
+          with tempfile.TemporaryDirectory() as tmp:
+              work = Path(tmp)
+              source = work / "sample.jpg"
+              output = work / "sample.mp4"
+              Image.new("RGB", (900, 1600), (40, 30, 70)).save(source, quality=85)
+              engine = VideoEngine(work, width=720, height=1280, fps=24)
+              result = subprocess.run(engine.image_command(source, 1, 1.0, output), stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+              if result.returncode:
+                  raise RuntimeError(result.stderr[-4000:])
+              probe = subprocess.run(
+                  ["ffprobe", "-v", "error", "-show_entries", "stream=width,height,r_frame_rate", "-of", "default=noprint_wrappers=1", str(output)],
+                  check=True, capture_output=True, text=True
+              ).stdout
+              assert "width=720" in probe and "height=1280" in probe, probe
+              print("FFmpeg sample OK:", probe.strip().replace("\n", ", "))
+          PY

@@ -26,7 +26,7 @@ DATA = Path(os.getenv("DATA_DIR", "./data"))
 MAX_PHOTOS = int(os.getenv("MAX_PHOTOS", "30"))
 MAX_MEDIA_MB = int(os.getenv("MAX_MEDIA_MB", "45"))
 MAX_SCRIPT = 12000
-MAX_VIDEO_SECONDS = int(os.getenv("MAX_VIDEO_SECONDS", "180"))
+MAX_VIDEO_SECONDS = int(os.getenv("MAX_VIDEO_SECONDS", "600"))
 DEFAULT_QUALITY = os.getenv("DEFAULT_QUALITY", "720")
 VOICE_MALE = os.getenv("TTS_VOICE_MALE", "fr-FR-HenriNeural")
 VOICE_FEMALE = os.getenv("TTS_VOICE_FEMALE", "fr-FR-DeniseNeural")
@@ -91,7 +91,7 @@ async def reply(update, text):
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.effective_message.reply_text(
-        "🎬 ANIME RÉVOLUTION AI\n\nV4 : écris « Crée un récap de Black Clover » pour générer un récit et 4 illustrations originales. Écris « Continue Black Clover » pour reprendre sa progression. Utilise /series pour voir tes mangas sauvegardés. Tu peux aussi envoyer jusqu’à 30 photos puis utiliser /video.",
+        "🎬 ANIME RÉVOLUTION AI\n\nV5 : écris « Crée un récap de Black Clover » pour générer un récit et 4 illustrations originales. Écris « Continue Black Clover » pour reprendre sa progression. Utilise /series pour voir tes mangas sauvegardés. Tu peux aussi envoyer jusqu’à 30 photos puis utiliser /video.",
         reply_markup=KEYBOARD
     )
 
@@ -99,7 +99,7 @@ async def dashboard(update, context):
     await update.effective_message.reply_text("🌐 ANIME RÉVOLUTION AI — DASHBOARD\nChoisis une fonctionnalité :", reply_markup=KEYBOARD)
 
 async def help_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await reply(update, "V4 : « Crée un récap de Black Clover », puis « Continue Black Clover ». Chaque manga possède sa propre progression. /series affiche ta bibliothèque.\n\nAutres commandes : /manga Nom, /continue Nom, /series, /video, /ia, /texte, /creer, /edit, /pdf, /qualite, /voix, /musique, /medias, /projets, /reset, /version. Les illustrations générées sont originales.")
+    await reply(update, "V5 : « Crée un récap de Black Clover », puis « Continue Black Clover ». Chaque manga possède sa propre progression. /series affiche ta bibliothèque.\n\nAutres commandes : /manga Nom, /continue Nom, /series, /video, /ia, /texte, /creer, /edit, /pdf, /qualite, /voix, /musique, /medias, /projets, /reset, /version. Les illustrations générées sont originales.")
 
 async def create_manga_pdf(update, context):
     s = session(update.effective_user.id)
@@ -212,7 +212,7 @@ async def series_request(update, context, request_text, force_continue=False):
     next_part = (previous["part"] + 1) if previous else 1
     checkpoint = previous["checkpoint"] if previous else ""
     status = await update.effective_message.reply_text(
-        f"🎬 ANIME RÉVOLUTION V4\n{title} — partie {next_part}\\nPréparation du récit…"
+        f"🎬 ANIME RÉVOLUTION V5\n{title} — partie {next_part}\\nPréparation du récit…"
     )
     old_photos, old_script = list(s["photos"]), s["script"]
     try:
@@ -244,7 +244,7 @@ async def series_list_command(update, context):
     if not rows:
         await reply(update, "📚 Aucun manga enregistré pour le moment. Écris : Crée un récap de Black Clover.")
         return
-    lines = ["📚 TES MANGAS — PROGRESSION V4"]
+    lines = ["📚 TES MANGAS — PROGRESSION V5"]
     lines.extend(f"• {title} — dernière partie terminée : {part}" for title, part in rows)
     lines.append("\nPour continuer : /continue Nom du manga")
     await reply(update, "\n".join(lines))
@@ -382,7 +382,9 @@ async def ai_script(update, context, automatic=False, create_after=False):
         await reply(update, "La fonction IA nécessite GEMINI_API_KEY dans les variables secrètes de l'hébergeur.")
         return
     status = await update.effective_message.reply_text("🤖 Analyse IA en cours…")
-    parts = [{"text": "Tu es le scénariste-narrateur d'une excellente chaîne YouTube de résumés d'anime et de manga. Les images sont des scènes/cases successives dans leur ordre d'envoi. Tu dois reconstruire et raconter le fil de l'histoire, pas commenter les images.\n\nOBJECTIF : produire une narration française captivante, claire et facile à suivre, comme un vrai récit raconté par un narrateur humain.\n- Identifie d'abord mentalement qui agit, ce que chaque personnage cherche à faire, ce qui l'en empêche et ce qui change ensuite.\n- Raconte les actions et leurs conséquences dans le bon ordre. Fais comprendre les enjeux et les liens de cause à effet, sans transformer le texte en liste de scènes.\n- Utilise des transitions naturelles (« Mais la situation bascule… », « C'est alors que… », « Pourtant… ») seulement lorsqu'elles correspondent réellement à l'histoire.\n- Donne du rythme : phrases courtes pour les moments tendus, phrases plus développées pour expliquer le contexte. Évite les répétitions et les phrases vagues.\n- Ne décris jamais l'image : pas de « on voit », « sur cette image », ni de description des vêtements, couleurs, cadrages, expressions ou décors.\n- Utilise les bulles comme indices pour comprendre l'histoire, mais ne recopie pas les dialogues.\n- N'invente aucun nom, pouvoir, événement, intention ou relation. Si les images ne permettent pas de comprendre un détail, reste neutre plutôt que d'inventer.\n- Démarre directement par une accroche liée à l'événement important. Termine sur une conséquence ou un suspense réellement présent dans les scènes.\n- Écris environ 150 à 190 mots en français naturel. Retourne uniquement la narration, sans titre, puces, notes ni commentaire." }]
+    target_min_words = max(100, min(600, len(images) * 20))
+    target_max_words = max(160, min(900, len(images) * 30))
+    parts = [{"text": f"Tu es le scénariste-narrateur d'une excellente chaîne YouTube de résumés d'anime et de manga. Les images sont des scènes/cases successives dans leur ordre d'envoi. Tu dois reconstruire et raconter le fil de l'histoire, pas commenter les images.\n\nOBJECTIF : produire une narration française captivante, claire et facile à suivre, comme un vrai récit raconté par un narrateur humain.\n- Identifie d'abord mentalement qui agit, ce que chaque personnage cherche à faire, ce qui l'en empêche et ce qui change ensuite.\n- Raconte les actions et leurs conséquences dans le bon ordre. Fais comprendre les enjeux et les liens de cause à effet, sans transformer le texte en liste de scènes.\n- Utilise des transitions naturelles (« Mais la situation bascule… », « C'est alors que… », « Pourtant… ») seulement lorsqu'elles correspondent réellement à l'histoire.\n- Donne du rythme : phrases courtes pour les moments tendus, phrases plus développées pour expliquer le contexte. Évite les répétitions et les phrases vagues.\n- Ne décris jamais l'image : pas de « on voit », « sur cette image », ni de description des vêtements, couleurs, cadrages, expressions ou décors.\n- Utilise les bulles comme indices pour comprendre l'histoire, mais ne recopie pas les dialogues.\n- N'invente aucun nom, pouvoir, événement, intention ou relation. Si les images ne permettent pas de comprendre un détail, reste neutre plutôt que d'inventer.\n- Démarre directement par une accroche liée à l'événement important. Termine sur une conséquence ou un suspense réellement présent dans les scènes.\n- Écris entre {target_min_words} et {target_max_words} mots en français naturel (environ 10 à 16 mots par image). Raconte les actions et leurs conséquences dans l’ordre, avec des transitions naturelles. Retourne uniquement la narration, sans titre, puces, notes ni commentaire." }]
     for index, path in enumerate(images[:MAX_PHOTOS], 1):
         raw = await asyncio.to_thread(path.read_bytes)
         parts.append({"text": f"Image {index}, dans l'ordre d'envoi :" })
@@ -431,7 +433,7 @@ def make_ass(script, total_seconds, output):
     import re
     words = re.findall(r"\S+", script.upper()) or ["ANIME REVOLUTION"]
     groups = [words[i:i+3] for i in range(0, len(words), 3)]
-    total_weight = sum(len(group) for group in groups)
+    total_weight = sum(max(1, len(word)) for group in groups for word in group)
     cursor = 0.0
 
     def stamp(value):
@@ -458,10 +460,13 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     rows = []
     for group in groups:
         start = cursor
-        span = total_seconds * len(group) / max(1, total_weight)
+        group_weight = sum(max(1, len(word)) for word in group)
+        span = total_seconds * group_weight / max(1, total_weight)
         cursor += span
-        word_span = max(0.08, span / len(group))
-        karaoke = [f"{{\\kf{max(1, int(word_span * 100))}}}{word}" for word in group]
+        karaoke = []
+        for word in group:
+            word_span = max(0.06, span * max(1, len(word)) / max(1, group_weight))
+            karaoke.append(f"{{\\kf{max(1, int(word_span * 100))}}}{word}")
         rows.append(f"Dialogue: 0,{stamp(start)},{stamp(min(total_seconds, cursor))},Default,,0,0,0,,{' '.join(karaoke)}")
     output.write_text(header + "\n".join(rows) + "\n", encoding="utf-8")
 
@@ -637,9 +642,11 @@ async def create_video(update, context):
         clips = []
         # Moteur de montage dédié : préparation des images + encodage FFmpeg léger.
         target_w, target_h = (720,1280) if s["quality"] == "720" else (1080,1920)
-        engine = video_engine.VideoEngine(work, width=target_w, height=target_h, fps=30, zoom=0.12)
+        engine = video_engine.VideoEngine(work, width=target_w, height=target_h, fps=24, zoom=0.12)
         media = s["photos"] + s["videos"]
         voice_seconds = duration(voice)
+        if voice_seconds > MAX_VIDEO_SECONDS:
+            raise RuntimeError(f"narration trop longue ({voice_seconds/60:.1f} min). Limite : {MAX_VIDEO_SECONDS/60:.0f} min.")
         per = max(0.1, voice_seconds / max(1, len(media)))
         for i, src in enumerate(media):
             stage = f"encodage du média {i+1}/{len(media)}"
@@ -663,7 +670,7 @@ async def create_video(update, context):
             reason = " — processus tué (SIGKILL), possible limite mémoire/ressources de l'hébergeur" if code == -9 else ""
             raise RuntimeError(f"FFmpeg assemblage — code {code}{reason}: " + (detail or "aucun détail FFmpeg"))
         stage = "préparation des sous-titres et de la vidéo finale"
-        output = work / "anime_revolution_v3.mp4"
+        output = work / "anime_revolution_v5.mp4"
         subtitle_file = work / "captions.ass"
         make_ass(s["script"], voice_seconds, subtitle_file)
         subtitle_filter = "ass=" + str(subtitle_file).replace("\\", "/").replace(":", "\\:")
@@ -701,7 +708,7 @@ async def create_video(update, context):
         args = ["ffmpeg","-y","-threads","1","-filter_threads","1","-i",str(joined),"-i",str(voice),"-i",str(music_path)]
         args += ["-filter_complex",audio_mix,"-map","0:v","-map","[a]"]
         # Les clips couvrent déjà la durée de la narration : éviter tpad, inutile et coûteux en ressources.
-        args += ["-vf", subtitle_filter, "-t", f"{voice_seconds:.3f}", "-r", "30", "-shortest", "-c:v", "libx264", "-threads", "1", "-preset", "ultrafast", "-crf", "30", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "96k", "-movflags", "+faststart", str(output)]
+        args += ["-vf", subtitle_filter, "-t", f"{voice_seconds:.3f}", "-r", "24", "-shortest", "-c:v", "libx264", "-threads", "1", "-preset", "ultrafast", "-x264-params", "threads=1:lookahead-threads=0:sync-lookahead=0:bframes=0:ref=1:rc-lookahead=0", "-crf", "30", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "96k", "-movflags", "+faststart", str(output)]
         p = await asyncio.create_subprocess_exec(*args,stdout=asyncio.subprocess.DEVNULL,stderr=asyncio.subprocess.PIPE)
         _, err = await p.communicate()
         if p.returncode:
@@ -729,7 +736,7 @@ async def create_video(update, context):
         await status.edit_text("📤 Vidéo créée. Envoi sur Telegram en cours…")
         with final.open("rb") as f:
             await update.effective_message.reply_video(
-                f, supports_streaming=True, caption="🎬 Anime Révolution AI V4",
+                f, supports_streaming=True, caption="🎬 Anime Révolution AI V5",
                 read_timeout=180, write_timeout=600, connect_timeout=30, pool_timeout=30
             )
         await status.edit_text("✅ Vidéo terminée et envoyée !")
@@ -851,7 +858,7 @@ async def reset(update, context):
     await reply(update, "♻️ Session réinitialisée. Les exports enregistrés ne sont pas supprimés.")
 
 async def version(update, context):
-    await reply(update, "Anime Révolution AI V4.0.0\nRécaps multi-mangas, illustrations Gemini originales, mémoire de progression indépendante, narration française, voix, sous-titres, zoom fluide et recadrage automatique.")
+    await reply(update, "Anime Révolution AI V5.0.0\nRécaps multi-mangas, illustrations Gemini originales, mémoire de progression indépendante, narration française, voix, sous-titres, zoom fluide et recadrage automatique.")
 
 async def post_init(app):
     db_init()
@@ -914,7 +921,7 @@ def main():
     app.add_handler(MessageHandler(filters.VIDEO | filters.Document.VIDEO, receive_video))
     app.add_handler(MessageHandler(filters.AUDIO | filters.VOICE, receive_audio))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, receive_text))
-    print("Anime Révolution AI V4 démarré.")
+    print("Anime Révolution AI V5 démarré.")
     # Python 3.14 no longer creates a default event loop implicitly.
     # python-telegram-bot 21.10 expects one when run_polling() starts.
     loop = asyncio.new_event_loop()
