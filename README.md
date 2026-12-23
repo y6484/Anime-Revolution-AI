@@ -1,4 +1,4 @@
-# Anime Révolution AI — V4
+# Anime Révolution AI — V5
 
 Bot Telegram de narration manga/anime, création et modification vidéo, adapté avec prudence à un petit serveur (2 Go RAM).
 
@@ -23,7 +23,7 @@ Tu peux aussi lancer `/ia` manuellement. L'analyse IA nécessite une clé `GEMIN
 - Choix de voix masculine ou féminine selon les moteurs vocaux disponibles.
 - Création de vidéo MP4 avec narration et sous-titres incrustés en bas.
 - Musique de fond facultative, mixée moins fort que la narration.
-- Montage photo avec mouvement léger, transitions par assemblage et export vertical 720p par défaut.
+- Montage photo avec mouvement léger, transitions par assemblage et export vertical 720p par défaut, 24 images/seconde et assemblage sans transitions xfade pour limiter la RAM.
 - Export 1080p sélectionnable, mais déconseillé sur un serveur de 2 Go.
 - Studio de modification vidéo : luminosité, contraste, saturation, ralenti, accélération, rotation, format vertical, suppression du son et découpage.
 - Création d'un chapitre manga PDF : jusqu'à 30 images, couverture, une image par page, numérotation.
@@ -43,6 +43,7 @@ Tu peux aussi lancer `/ia` manuellement. L'analyse IA nécessite une clé `GEMIN
 - `DATA_DIR` : dossier de stockage persistant.
 - `MAX_PHOTOS` : défaut 30.
 - `MAX_MEDIA_MB` : défaut 45.
+- `MAX_VIDEO_SECONDS` : durée maximale de narration/vidéo, défaut 600 secondes (10 minutes).
 - `AUTO_ANALYSIS_DELAY` : délai d'attente après la dernière image, défaut 5 secondes.
 - `DEFAULT_QUALITY` : 720 recommandé.
 - `TTS_VOICE_MALE` : défaut `fr-FR-HenriNeural`.
@@ -89,3 +90,11 @@ Utilise uniquement des images, vidéos et musiques que tu as le droit d'utiliser
 - Modèle d'images par défaut : `gemini-3.1-flash-image`; configurable avec `GEMINI_IMAGE_MODEL`.
 - La génération d'images peut consommer le quota ou la facturation de l'API Gemini. Quatre illustrations sont générées par partie.
 - Les illustrations sont originales et ne reproduisent pas les pages ni les designs officiels des mangas.
+
+
+## V5 — Fusion des améliorations de narration et de montage
+- La narration Gemini s'adapte au nombre d'images : environ 10 à 16 mots par image, avec un minimum pour conserver un récit cohérent.
+- Sous-titres karaoké dont le timing estimatif tient compte de la longueur de chaque mot.
+- Montage à 24 i/s et paramètres x264 à faible mémoire. Le moteur conserve l'assemblage concat sans réencodage intermédiaire ; les transitions xfade du prototype Node ne sont pas reprises car elles augmentent la consommation mémoire.
+- Durée maximale par défaut : 10 minutes, configurable via `MAX_VIDEO_SECONDS`. Cela ne garantit pas qu'un hébergement limité en RAM puisse encoder toute vidéo de cette durée ; KELVHOST doit encore effectuer un test réel.
+- Le projet reste Python : aucun changement de runtime ni de schéma Supabase.
