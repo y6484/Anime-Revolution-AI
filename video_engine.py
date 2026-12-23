@@ -27,9 +27,10 @@ class VideoEngine:
         prepared = self.work_dir / f"prepared_{index:03d}.jpg"
         try:
             with Image.open(source) as image:
-                image = image.convert("RGB")
+                # Downsample before RGB conversion to reduce peak RAM on large pages.
                 image.thumbnail((self.motion_width, self.motion_height), Image.Resampling.BILINEAR)
-                image.save(prepared, "JPEG", quality=86, optimize=False)
+                image = image.convert("RGB")
+                image.save(prepared, "JPEG", quality=84, optimize=False)
             return prepared
         except Exception:
             # Keep compatibility with unusual formats Pillow cannot decode.
@@ -55,8 +56,9 @@ class VideoEngine:
             "ffmpeg", "-y", "-threads", "1", "-filter_threads", "1",
             "-loop", "1", "-framerate", str(self.fps), "-i", str(source),
             "-vf", vf, "-frames:v", str(frames), "-an", "-r", str(self.fps),
-            "-c:v", "libx264", "-preset", "ultrafast", "-crf", "30",
-            "-pix_fmt", "yuv420p", str(output),
+            "-c:v", "libx264", "-preset", "ultrafast", "-tune", "stillimage",
+            "-threads:v", "1", "-x264-params", "threads=1:lookahead-threads=1:sync-lookahead=0",
+            "-crf", "30", "-pix_fmt", "yuv420p", str(output),
         ]
 
     def video_command(self, source, seconds, output):
@@ -69,8 +71,9 @@ class VideoEngine:
             "ffmpeg", "-y", "-threads", "1", "-filter_threads", "1",
             "-i", str(source), "-t", str(float(seconds)), "-vf", vf,
             "-an", "-r", str(self.fps), "-c:v", "libx264",
-            "-preset", "ultrafast", "-crf", "30", "-pix_fmt", "yuv420p",
-            str(output),
+            "-preset", "ultrafast", "-threads:v", "1",
+            "-x264-params", "threads=1:lookahead-threads=1:sync-lookahead=0",
+            "-crf", "30", "-pix_fmt", "yuv420p", str(output),
         ]
 
     async def run(self, command, label):
