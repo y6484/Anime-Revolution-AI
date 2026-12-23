@@ -98,3 +98,7 @@ Utilise uniquement des images, vidéos et musiques que tu as le droit d'utiliser
 - Montage à 24 i/s et paramètres x264 à faible mémoire. Le moteur conserve l'assemblage concat sans réencodage intermédiaire ; les transitions xfade du prototype Node ne sont pas reprises car elles augmentent la consommation mémoire.
 - Durée maximale par défaut : 10 minutes, configurable via `MAX_VIDEO_SECONDS`. Cela ne garantit pas qu'un hébergement limité en RAM puisse encoder toute vidéo de cette durée ; KELVHOST doit encore effectuer un test réel.
 - Le projet reste Python : aucun changement de runtime ni de schéma Supabase.
+
+
+### Durée et narration V5
+La narration vise environ 20 à 30 mots par image (plafond de 900 mots pour 30 images), afin de produire un récit plus développé. La durée réelle dépend du débit de la voix, du nombre d'images et de la capacité de l'hébergeur. La limite technique par défaut reste 600 secondes.
