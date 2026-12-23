@@ -40,7 +40,9 @@ jobs:
               output = work / "sample.mp4"
               Image.new("RGB", (900, 1600), (40, 30, 70)).save(source, quality=85)
               engine = VideoEngine(work, width=720, height=1280, fps=24)
-              subprocess.run(engine.image_command(source, 1, 1.0, output), check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+              result = subprocess.run(engine.image_command(source, 1, 1.0, output), stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+              if result.returncode:
+                  raise RuntimeError(result.stderr[-4000:])
               probe = subprocess.run(
                   ["ffprobe", "-v", "error", "-show_entries", "stream=width,height,r_frame_rate", "-of", "default=noprint_wrappers=1", str(output)],
                   check=True, capture_output=True, text=True
