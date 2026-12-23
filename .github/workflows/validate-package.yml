@@ -25,13 +25,13 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
       - name: Check Python syntax
-        run: python -m py_compile bot.py supabase_backend.py
+        run: python -m py_compile bot.py supabase_backend.py series_engine.py video_engine.py
       - name: Check Docker build
         run: docker build -t anime-revolution-ai:ci .
       - name: Package deployment files
         run: |
           mkdir -p dist
-          cp bot.py supabase_backend.py requirements.txt Dockerfile README.md SUPABASE_SETUP.md dist/
+          cp bot.py supabase_backend.py series_engine.py video_engine.py requirements.txt Dockerfile README.md SUPABASE_SETUP.md dist/
           cat > dist/.env.example <<'EOF'
           TELEGRAM_BOT_TOKEN=
           GEMINI_API_KEY=
@@ -44,6 +44,9 @@ jobs:
           MAX_PHOTOS=30
           MAX_MEDIA_MB=45
           DEFAULT_QUALITY=720
+          MAX_VIDEO_SECONDS=600
+          TTS_VOICE_MALE=fr-FR-HenriNeural
+          TTS_VOICE_FEMALE=fr-FR-DeniseNeural
           EOF
           cd dist && zip -r ../Anime-Revolution-AI-KELVHOST.zip .
       - name: Upload ZIP
