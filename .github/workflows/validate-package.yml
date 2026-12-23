@@ -49,6 +49,16 @@ jobs:
           TTS_VOICE_FEMALE=fr-FR-DeniseNeural
           EOF
           cd dist && zip -r ../Anime-Revolution-AI-KELVHOST.zip .
+          cd ..
+          python - <<'PY'
+          import zipfile
+          required = {"bot.py", "supabase_backend.py", "series_engine.py", "video_engine.py", "requirements.txt", "Dockerfile", "README.md", "SUPABASE_SETUP.md", ".env.example"}
+          with zipfile.ZipFile("Anime-Revolution-AI-KELVHOST.zip") as archive:
+              missing = required - set(archive.namelist())
+          if missing:
+              raise SystemExit("Deployment ZIP missing: " + ", ".join(sorted(missing)))
+          print("Deployment ZIP contains all required files.")
+          PY
       - name: Upload ZIP
         uses: actions/upload-artifact@v4
         with:
