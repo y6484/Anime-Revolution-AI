@@ -91,7 +91,7 @@ async def reply(update, text):
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.effective_message.reply_text(
-        "🎬 ANIME RÉVOLUTION AI\n\nV4 : écris « Crée un récap de Black Clover » pour générer un récit et 4 illustrations originales. Écris « Continue Black Clover » pour reprendre sa progression. Utilise /series pour voir tes mangas sauvegardés. Tu peux aussi envoyer jusqu’à 30 photos puis utiliser /video.",
+        "🎬 ANIME RÉVOLUTION AI\n\nV5 : écris « Crée un récap de Black Clover » pour générer un récit et 4 illustrations originales. Écris « Continue Black Clover » pour reprendre sa progression. Utilise /series pour voir tes mangas sauvegardés. Tu peux aussi envoyer jusqu’à 30 photos puis utiliser /video.",
         reply_markup=KEYBOARD
     )
 
@@ -99,7 +99,7 @@ async def dashboard(update, context):
     await update.effective_message.reply_text("🌐 ANIME RÉVOLUTION AI — DASHBOARD\nChoisis une fonctionnalité :", reply_markup=KEYBOARD)
 
 async def help_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await reply(update, "V4 : « Crée un récap de Black Clover », puis « Continue Black Clover ». Chaque manga possède sa propre progression. /series affiche ta bibliothèque.\n\nAutres commandes : /manga Nom, /continue Nom, /series, /video, /ia, /texte, /creer, /edit, /pdf, /qualite, /voix, /musique, /medias, /projets, /reset, /version. Les illustrations générées sont originales.")
+    await reply(update, "V5 : « Crée un récap de Black Clover », puis « Continue Black Clover ». Chaque manga possède sa propre progression. /series affiche ta bibliothèque.\n\nAutres commandes : /manga Nom, /continue Nom, /series, /video, /ia, /texte, /creer, /edit, /pdf, /qualite, /voix, /musique, /medias, /projets, /reset, /version. Les illustrations générées sont originales.")
 
 async def create_manga_pdf(update, context):
     s = session(update.effective_user.id)
@@ -212,7 +212,7 @@ async def series_request(update, context, request_text, force_continue=False):
     next_part = (previous["part"] + 1) if previous else 1
     checkpoint = previous["checkpoint"] if previous else ""
     status = await update.effective_message.reply_text(
-        f"🎬 ANIME RÉVOLUTION V4\n{title} — partie {next_part}\\nPréparation du récit…"
+        f"🎬 ANIME RÉVOLUTION V5\n{title} — partie {next_part}\\nPréparation du récit…"
     )
     old_photos, old_script = list(s["photos"]), s["script"]
     try:
@@ -244,7 +244,7 @@ async def series_list_command(update, context):
     if not rows:
         await reply(update, "📚 Aucun manga enregistré pour le moment. Écris : Crée un récap de Black Clover.")
         return
-    lines = ["📚 TES MANGAS — PROGRESSION V4"]
+    lines = ["📚 TES MANGAS — PROGRESSION V5"]
     lines.extend(f"• {title} — dernière partie terminée : {part}" for title, part in rows)
     lines.append("\nPour continuer : /continue Nom du manga")
     await reply(update, "\n".join(lines))
@@ -382,8 +382,8 @@ async def ai_script(update, context, automatic=False, create_after=False):
         await reply(update, "La fonction IA nécessite GEMINI_API_KEY dans les variables secrètes de l'hébergeur.")
         return
     status = await update.effective_message.reply_text("🤖 Analyse IA en cours…")
-    target_min_words = max(120, min(420, len(images) * 10))
-    target_max_words = max(180, min(600, len(images) * 16))
+    target_min_words = max(100, min(600, len(images) * 20))
+    target_max_words = max(160, min(900, len(images) * 30))
     parts = [{"text": f"Tu es le scénariste-narrateur d'une excellente chaîne YouTube de résumés d'anime et de manga. Les images sont des scènes/cases successives dans leur ordre d'envoi. Tu dois reconstruire et raconter le fil de l'histoire, pas commenter les images.\n\nOBJECTIF : produire une narration française captivante, claire et facile à suivre, comme un vrai récit raconté par un narrateur humain.\n- Identifie d'abord mentalement qui agit, ce que chaque personnage cherche à faire, ce qui l'en empêche et ce qui change ensuite.\n- Raconte les actions et leurs conséquences dans le bon ordre. Fais comprendre les enjeux et les liens de cause à effet, sans transformer le texte en liste de scènes.\n- Utilise des transitions naturelles (« Mais la situation bascule… », « C'est alors que… », « Pourtant… ») seulement lorsqu'elles correspondent réellement à l'histoire.\n- Donne du rythme : phrases courtes pour les moments tendus, phrases plus développées pour expliquer le contexte. Évite les répétitions et les phrases vagues.\n- Ne décris jamais l'image : pas de « on voit », « sur cette image », ni de description des vêtements, couleurs, cadrages, expressions ou décors.\n- Utilise les bulles comme indices pour comprendre l'histoire, mais ne recopie pas les dialogues.\n- N'invente aucun nom, pouvoir, événement, intention ou relation. Si les images ne permettent pas de comprendre un détail, reste neutre plutôt que d'inventer.\n- Démarre directement par une accroche liée à l'événement important. Termine sur une conséquence ou un suspense réellement présent dans les scènes.\n- Écris entre {target_min_words} et {target_max_words} mots en français naturel (environ 10 à 16 mots par image). Raconte les actions et leurs conséquences dans l’ordre, avec des transitions naturelles. Retourne uniquement la narration, sans titre, puces, notes ni commentaire." }]
     for index, path in enumerate(images[:MAX_PHOTOS], 1):
         raw = await asyncio.to_thread(path.read_bytes)
@@ -736,7 +736,7 @@ async def create_video(update, context):
         await status.edit_text("📤 Vidéo créée. Envoi sur Telegram en cours…")
         with final.open("rb") as f:
             await update.effective_message.reply_video(
-                f, supports_streaming=True, caption="🎬 Anime Révolution AI V4",
+                f, supports_streaming=True, caption="🎬 Anime Révolution AI V5",
                 read_timeout=180, write_timeout=600, connect_timeout=30, pool_timeout=30
             )
         await status.edit_text("✅ Vidéo terminée et envoyée !")
@@ -921,7 +921,7 @@ def main():
     app.add_handler(MessageHandler(filters.VIDEO | filters.Document.VIDEO, receive_video))
     app.add_handler(MessageHandler(filters.AUDIO | filters.VOICE, receive_audio))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, receive_text))
-    print("Anime Révolution AI V4 démarré.")
+    print("Anime Révolution AI V5 démarré.")
     # Python 3.14 no longer creates a default event loop implicitly.
     # python-telegram-bot 21.10 expects one when run_polling() starts.
     loop = asyncio.new_event_loop()
