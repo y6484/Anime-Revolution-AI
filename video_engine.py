@@ -49,7 +49,7 @@ class VideoEngine:
             "force_original_aspect_ratio=increase:flags=bilinear,"
             f"crop={self.motion_width}:{self.motion_height},setsar=1,"
             f"zoompan=z='{zoom_expr}':x='{x_expr}':y='{y_expr}':"
-            f"d=1:s={self.width}x{self.height}:fps={self.fps}:"
+            f"d=1:s={self.width}x{self.height}:fps={self.fps},"
             "setsar=1,format=yuv420p"
         )
         return [
