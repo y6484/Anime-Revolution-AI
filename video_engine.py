@@ -10,7 +10,7 @@ from PIL import Image
 
 
 class VideoEngine:
-    def __init__(self, work_dir, width=720, height=1280, fps=30, zoom=0.12):
+    def __init__(self, work_dir, width=720, height=1280, fps=24, zoom=0.12):
         self.work_dir = Path(work_dir)
         self.width = int(width)
         self.height = int(height)
@@ -57,7 +57,7 @@ class VideoEngine:
             "-loop", "1", "-framerate", str(self.fps), "-i", str(source),
             "-vf", vf, "-frames:v", str(frames), "-an", "-r", str(self.fps),
             "-c:v", "libx264", "-preset", "ultrafast", "-tune", "stillimage",
-            "-threads:v", "1", "-x264-params", "threads=1:lookahead-threads=1:sync-lookahead=0",
+            "-threads:v", "1", "-x264-params", "threads=1:lookahead-threads=0:sync-lookahead=0:bframes=0:ref=1:rc-lookahead=0",
             "-crf", "30", "-pix_fmt", "yuv420p", str(output),
         ]
 
@@ -72,7 +72,7 @@ class VideoEngine:
             "-i", str(source), "-t", str(float(seconds)), "-vf", vf,
             "-an", "-r", str(self.fps), "-c:v", "libx264",
             "-preset", "ultrafast", "-threads:v", "1",
-            "-x264-params", "threads=1:lookahead-threads=1:sync-lookahead=0",
+            "-x264-params", "threads=1:lookahead-threads=0:sync-lookahead=0:bframes=0:ref=1:rc-lookahead=0",
             "-crf", "30", "-pix_fmt", "yuv420p", str(output),
         ]
 
