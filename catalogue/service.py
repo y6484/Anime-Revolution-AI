@@ -134,6 +134,21 @@ def search(title, limit=8):
                 0 if work.get("origin") == "JP" else 1)
 
     results.sort(key=rank)
+
+    # For an exact title search, show the canonical serialized manga first
+    # instead of mixing its prototype, novels, and spin-offs into the main list.
+    exact_main = [
+        work for work in results
+        if str(work.get("format", "")).upper() == "MANGA"
+        and any(
+            re.sub(r"[^a-z0-9]+", "", candidate.casefold()) == wanted
+            for candidate in (work.get("title", ""), work.get("native_title", ""))
+            if candidate
+        )
+    ]
+    if exact_main:
+        results = exact_main
+
     return results[:max(1, min(int(limit), 8))]
 
 def save_favourite(db_path, user_id, work):
