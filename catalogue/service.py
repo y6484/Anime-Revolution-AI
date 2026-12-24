@@ -34,12 +34,6 @@ query ($search: String!) {
 }
 """
 
-OFFICIAL_PLATFORMS = [
-    ("MANGA Plus", "https://mangaplus.shueisha.co.jp/"),
-    ("WEBTOON", "https://www.webtoons.com/"),
-    ("Tapas", "https://tapas.io/"),
-]
-
 def _request_anilist(title, timeout=12):
     payload = json.dumps({
         "query": QUERY,
@@ -219,15 +213,15 @@ def format_results(results):
         genres = escape(", ".join(work.get("genres") or []) or "Non précisés")
         desc = escape(work["description"] or "Aucun synopsis disponible.")
         lines.append(
-            f'\\n<b>{i}. {title}</b> — {kind}\\n'
-            f'Format : {fmt}\\nOrigine : {origin}\\n'
-            f'Statut : {status}\\nAnnée : {year}\\n'
-            f'Auteur(s) : {authors}\\nChapitres annoncés : {chapters}\\n'
-            f'Genres : {genres}\\n{desc}\\n'
-            f'<a href="{escape(work["url"], quote=True)}">Fiche AniList</a>\\n'
+            f'\n<b>{i}. {title}</b> — {kind}\n'
+            f'Format : {fmt}\nOrigine : {origin}\n'
+            f'Statut : {status}\nAnnée : {year}\n'
+            f'Auteur(s) : {authors}\nChapitres annoncés : {chapters}\n'
+            f'Genres : {genres}\n{desc}\n'
+            f'<a href="{escape(work["url"], quote=True)}">Fiche AniList</a>\n'
             f'Disponibilité officielle : non vérifiée'
         )
-    return "\\n".join(lines)
+    return "\n".join(lines)
 
 
 def list_progress(db_path, user_id):
