@@ -176,8 +176,20 @@ def set_progress(db_path, user_id, work_id, title, chapter):
             last_chapter=excluded.last_chapter,updated_at=CURRENT_TIMESTAMP""",
             (int(user_id), int(work_id), title, str(chapter)[:80]))
 
-def official_search_links(title):
-    # Stable official homepages only; users search within each platform.
+def official_search_links(title, media_type=""):
+    """Return only platforms relevant to the work's origin/type.
+
+    Links are official platform homepages; availability of a specific title
+    must always be checked on the platform itself.
+    """
+    kind = (media_type or "").casefold()
+    if kind == "manga":
+        return [("Ouvrir MANGA Plus (mangas)", "https://mangaplus.shueisha.co.jp/")]
+    if kind == "manhwa/webtoon":
+        return [
+            ("Ouvrir WEBTOON (webtoons/manhwas)", "https://www.webtoons.com/"),
+            ("Ouvrir Tapas (comics/manhwas)", "https://tapas.io/"),
+        ]
     return [
         ("Ouvrir MANGA Plus", "https://mangaplus.shueisha.co.jp/"),
         ("Ouvrir WEBTOON", "https://www.webtoons.com/"),
@@ -192,6 +204,7 @@ def format_results(results):
         title = escape(work["title"])
         kind = escape(work["media_type"])
         fmt = escape(str(work["format"]))
+        origin = escape(work.get("origin") or "Non précisée")
         desc = escape(work["description"] or "Aucun synopsis disponible.")
-        lines.append(f"\n<b>{i}. {title}</b> — {kind}\nFormat : {fmt}\n{desc}\n<a href=\"{escape(work['url'], quote=True)}\">Fiche AniList</a>")
+        lines.append(f"\n<b>{i}. {title}</b> — {kind}\nFormat : {fmt}\nOrigine : {origin}\n{desc}\n<a href=\"{escape(work['url'], quote=True)}\">Fiche AniList</a>")
     return "\n".join(lines)
