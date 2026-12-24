@@ -665,9 +665,6 @@ async def create_video(update, context):
         # ou si la création du dossier temporaire échoue.
         status = await update.effective_message.reply_text("⏳ Création en cours… une seule tâche à la fois pour protéger les 2 Go de RAM.")
         work = Path(tempfile.mkdtemp(prefix="animev3_"))
-        voice = work / "voice.wav"
-        stage = "génération de la voix"
-        await make_voice(s["script"], voice, s["voice"])
         inputs = []
         clips = []
         # Moteur de montage dédié : préparation des images + encodage FFmpeg léger.
@@ -705,6 +702,10 @@ async def create_video(update, context):
                 "Aucune image ou vidéo valide à monter. Renvoyez les médias : "
                 "le fichier endommagé n'a pas été supprimé."
             )
+        # Ne consommer la synthèse vocale qu'après validation des fichiers.
+        voice = work / "voice.wav"
+        stage = "génération de la voix"
+        await make_voice(s["script"], voice, s["voice"])
         voice_seconds = duration(voice)
         if voice_seconds > MAX_VIDEO_SECONDS:
             raise RuntimeError(f"narration trop longue ({voice_seconds/60:.1f} min). Limite : {MAX_VIDEO_SECONDS/60:.0f} min.")
@@ -804,7 +805,11 @@ async def create_video(update, context):
             # attendre la fermeture du flux HTTP et laisser le statut bloqué.
             with final.open("rb") as video_file:
                 await update.effective_message.reply_video(
-                    video_file, supports_streaming=True, caption="🎬 Anime Révolution AI V5",
+                    video_file, supports_streaming=True,
+                    caption="🎬 Anime Révolution AI V5" + (
+                        f" — {len(rejected_media)} média(s) illisible(s) ignoré(s)"
+                        if rejected_media else ""
+                    ),
                     read_timeout=300, write_timeout=1800, connect_timeout=60, pool_timeout=90
                 )
         except Exception as upload_error:
@@ -817,7 +822,14 @@ async def create_video(update, context):
                 f"Détail : {type(upload_error).__name__}: {str(upload_error)[:350]}"
             ) from upload_error
         print(f"[TELEGRAM_UPLOAD] Envoi terminé: {final.name}", flush=True)
-        await status.edit_text("✅ Vidéo terminée et envoyée !")
+        if rejected_media:
+            skipped = ", ".join(path.name for path, _ in rejected_media[:5])
+            await status.edit_text(
+                f"✅ Vidéo terminée et envoyée !\\n⚠️ Médias ignorés : {skipped}. "
+                "Renvoyez-les si vous souhaitez les inclure."
+            )
+        else:
+            await status.edit_text("✅ Vidéo terminée et envoyée !")
     except Exception as e:
         pending_series = s.pop("series_pending", None)
         if pending_series:
