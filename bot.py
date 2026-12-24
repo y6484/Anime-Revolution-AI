@@ -47,7 +47,8 @@ KEYBOARD = ReplyKeyboardMarkup([
     ["🎞️ STUDIO ANIMATION", "📸 MES MÉDIAS"],
     ["🎙️ VOIX", "🎵 MUSIQUE"],
     ["✂️ ÉDITER VIDÉO", "📖 MANGA PDF"],
-    ["📁 MES PROJETS", "➕ PLUS"]
+    ["📁 MES PROJETS", "➕ PLUS"],
+    ["🔎 CATALOGUE MANGA", "⭐ MES FAVORIS"]
 ], resize_keyboard=True, is_persistent=True)
 
 MORE_KEYBOARD = ReplyKeyboardMarkup([
@@ -127,7 +128,57 @@ async def main_menu(update, context):
     await update.effective_message.reply_text("🎬 MENU PRINCIPAL :", reply_markup=KEYBOARD)
 
 async def help_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await reply(update, "RÉCAP MANGA : /manga Nom, /continue Nom, /series, /video.\nSTUDIO ANIMATION : /animation puis décris ton histoire ; le bot crée localement une vidéo illustrée verticale d'environ 15 secondes. C'est un motion-comic 2D, pas une vraie vidéo 3D. Aucun quota Gemini vidéo.\n\nAutres commandes : /ia, /texte, /creer, /edit, /pdf, /qualite, /voix, /musique, /medias, /projets, /reset, /version.")
+    await reply(update, "CATALOGUE : /catalogue Nom, /ajouter 1, /favoris. Sources officielles et métadonnées ; aucun téléchargement non autorisé de pages.\nRÉCAP MANGA : /manga Nom, /continue Nom, /series, /video.\nSTUDIO ANIMATION : /animation puis décris ton histoire ; le bot crée localement une vidéo illustrée verticale d'environ 15 secondes. C'est un motion-comic 2D, pas une vraie vidéo 3D. Aucun quota Gemini vidéo.\n\nAutres commandes : /ia, /texte, /creer, /edit, /pdf, /qualite, /voix, /musique, /medias, /projets, /reset, /version.")
+
+async def catalogue_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Search work metadata; chapter media is never scraped or downloaded."""
+    from catalogue import service as catalogue
+    title = " ".join(context.args).strip()
+    if not title:
+        context.user_data["awaiting_catalogue_query"] = True
+        await reply(update, "🔎 Écris le titre à rechercher : Black Clover, Solo Leveling, Tower of God…")
+        return
+    status = await update.effective_message.reply_text("🔎 Recherche dans le catalogue…")
+    try:
+        results = await asyncio.to_thread(catalogue.search, title)
+        context.user_data["catalogue_last_results"] = results
+        message = catalogue.format_results(results)
+        if results:
+            message += "\n\n<b>Sources officielles à vérifier :</b>"
+            for label, url in catalogue.official_search_links(title):
+                message += f'\n<a href="{url}">{label}</a>'
+            message += "\n\nPour ajouter un titre à tes favoris : /ajouter 1"
+        await status.edit_text(message, parse_mode="HTML", disable_web_page_preview=True)
+    except Exception as exc:
+        await status.edit_text("❌ Recherche impossible : " + str(exc)[:350])
+
+async def catalogue_add_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    from catalogue import service as catalogue
+    results = context.user_data.get("catalogue_last_results") or []
+    if not context.args or not context.args[0].isdigit():
+        await reply(update, "Utilise /ajouter 1 après une recherche /catalogue.")
+        return
+    index = int(context.args[0]) - 1
+    if index < 0 or index >= len(results):
+        await reply(update, "Numéro de résultat invalide. Lance d'abord /catalogue.")
+        return
+    work = results[index]
+    try:
+        await asyncio.to_thread(catalogue.save_favourite, DB, update.effective_user.id, work)
+        await reply(update, f"⭐ {work['title']} ajouté à tes favoris.")
+    except Exception as exc:
+        await reply(update, "❌ Impossible d'enregistrer ce favori : " + str(exc)[:250])
+
+async def catalogue_favourites_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    from catalogue import service as catalogue
+    rows = await asyncio.to_thread(catalogue.list_favourites, DB, update.effective_user.id)
+    if not rows:
+        await reply(update, "⭐ Aucun favori. Recherche un titre avec /catalogue Nom puis utilise /ajouter 1.")
+        return
+    lines = ["⭐ MES FAVORIS"]
+    for index, (work_id, title, media_type, url) in enumerate(rows, 1):
+        lines.append(f"{index}. {title} — {media_type}\n{url}")
+    await reply(update, "\n\n".join(lines))
 
 async def create_manga_pdf(update, context):
     s = session(update.effective_user.id)
@@ -376,6 +427,11 @@ async def create_animation_video(update, context, prompt):
 
 async def receive_text(update, context):
     text = (update.message.text or "").strip()
+    if context.user_data.get("awaiting_catalogue_query"):
+        context.user_data["awaiting_catalogue_query"] = False
+        context.args = text.split()
+        await catalogue_command(update, context)
+        return
     if context.user_data.get("awaiting_animation_prompt"):
         context.user_data["awaiting_animation_prompt"] = False
         await create_animation_video(update, context, text)
@@ -406,7 +462,7 @@ async def receive_text(update, context):
         await series_request(update, context, text, True)
         return
     actions = {
-        "🤖 ANALYSE IA": ai_script, "✍️ NARRATION": set_script,\n        "📚 MES MANGAS": series_list_command, "➕ PLUS": more_menu, "⬅️ MENU PRINCIPAL": main_menu,
+        "🤖 ANALYSE IA": ai_script, "✍️ NARRATION": set_script,\n        "📚 MES MANGAS": series_list_command, "🔎 CATALOGUE MANGA": catalogue_command, "⭐ MES FAVORIS": catalogue_favourites_command, "➕ PLUS": more_menu, "⬅️ MENU PRINCIPAL": main_menu,
         "🎙️ VOIX": voice_menu, "🎵 MUSIQUE": music_menu,
         "📸 MES MÉDIAS": media_count, "🎬 CRÉER VIDÉO": video_command,
         "📖 CRÉER MANGA PDF": create_manga_pdf,
@@ -1152,6 +1208,9 @@ def main():
     app.add_handler(CommandHandler("continue", continue_command))
     app.add_handler(CommandHandler("animation", animation_command))
     app.add_handler(CommandHandler("series", series_list_command))
+    app.add_handler(CommandHandler("catalogue", catalogue_command))
+    app.add_handler(CommandHandler("ajouter", catalogue_add_command))
+    app.add_handler(CommandHandler("favoris", catalogue_favourites_command))
     app.add_handler(CommandHandler("video", video_command))
     app.add_handler(CommandHandler("texte", set_script))
     app.add_handler(CommandHandler("ia", ai_script))
@@ -1172,7 +1231,7 @@ def main():
     app.add_handler(MessageHandler(filters.VIDEO | filters.Document.VIDEO, receive_video))
     app.add_handler(MessageHandler(filters.AUDIO | filters.VOICE, receive_audio))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, receive_text))
-    print("Anime Révolution AI V5 démarré.")
+    print("Anime Révolution AI V5 + catalogue officiel démarré.")
     # Python 3.14 no longer creates a default event loop implicitly.
     # python-telegram-bot 21.10 expects one when run_polling() starts.
     loop = asyncio.new_event_loop()
