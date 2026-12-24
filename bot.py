@@ -138,10 +138,10 @@ async def _run_catalogue_search(update, context, title):
         context.user_data["catalogue_last_results"] = results
         message = catalogue.format_results(results)
         if results:
-            message += "\\n\\n<b>Sources officielles à vérifier :</b>"
+            message += "\n\n<b>Sources officielles à vérifier :</b>"
             for label, url in catalogue.official_search_links(title):
-                message += f'\\n<a href="{url}">{label}</a>'
-            message += "\\n\\nPour ajouter un titre à tes favoris : /ajouter 1"
+                message += f'\n<a href="{url}">{label}</a>'
+            message += "\n\nPour ajouter un titre à tes favoris : /ajouter 1"
         await status.edit_text(message, parse_mode="HTML", disable_web_page_preview=True)
     except Exception as exc:
         await status.edit_text("❌ Recherche impossible : " + str(exc)[:350])
