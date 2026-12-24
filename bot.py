@@ -42,19 +42,9 @@ PHOTO_ANALYSIS_TASKS = {}
 AUTO_ANALYSIS_DELAY = float(os.getenv("AUTO_ANALYSIS_DELAY", "5"))
 
 KEYBOARD = ReplyKeyboardMarkup([
-    ["🎬 CRÉER UN RÉCAP", "📚 MES MANGAS"],
-    ["🤖 ANALYSE IA", "✍️ NARRATION"],
-    ["🎞️ STUDIO ANIMATION", "📸 MES MÉDIAS"],
-    ["🎙️ VOIX", "🎵 MUSIQUE"],
-    ["✂️ ÉDITER VIDÉO", "📖 MANGA PDF"],
-    ["📁 MES PROJETS", "➕ PLUS"],
-    ["🔎 CATALOGUE MANGA", "⭐ MES FAVORIS"]
-], resize_keyboard=True, is_persistent=True)
-
-MORE_KEYBOARD = ReplyKeyboardMarkup([
-    ["⚙️ QUALITÉ", "❓ AIDE"],
-    ["♻️ RÉINITIALISER", "🔄 VERSION"],
-    ["⬅️ MENU PRINCIPAL"]
+    ["🎬 CRÉER LA VIDÉO"],
+    ["♻️ NOUVEAU RÉCAP", "📤 DERNIÈRE VIDÉO"],
+    ["❓ AIDE"]
 ], resize_keyboard=True, is_persistent=True)
 
 def db_init():
@@ -114,21 +104,31 @@ async def reply(update, text):
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.effective_message.reply_text(
-        "🎬 ANIME RÉVOLUTION AI\n\nBienvenue ! Utilise le menu simple en bas de l’écran. Pour lancer un récap, tu peux aussi écrire : « Crée un récap de Black Clover ».",
+        "🎬 ANIME RÉVOLUTION AI\n\nEnvoie les images de ton manga ou manhwa dans l'ordre. "
+        "Quand tu as terminé, appuie sur « 🎬 CRÉER LA VIDÉO ». "
+        "Le bot prépare le résumé français, la voix, les sous-titres et le montage.\n\n"
+        "Pour commencer un autre récap, appuie sur « ♻️ NOUVEAU RÉCAP ».",
         reply_markup=KEYBOARD
     )
 
 async def dashboard(update, context):
-    await update.effective_message.reply_text("🎬 ANIME RÉVOLUTION AI\nMenu principal :", reply_markup=KEYBOARD)
+    await update.effective_message.reply_text("🎬 ANIME RÉVOLUTION AI", reply_markup=KEYBOARD)
 
 async def more_menu(update, context):
-    await update.effective_message.reply_text("➕ PLUS — réglages et outils :", reply_markup=MORE_KEYBOARD)
+    await update.effective_message.reply_text("Le bot est consacré à la création de récapitulatifs à partir de tes images.", reply_markup=KEYBOARD)
 
 async def main_menu(update, context):
-    await update.effective_message.reply_text("🎬 MENU PRINCIPAL :", reply_markup=KEYBOARD)
+    await update.effective_message.reply_text("🎬 ANIME RÉVOLUTION AI", reply_markup=KEYBOARD)
 
 async def help_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await reply(update, "CATALOGUE : /catalogue Nom, /ajouter 1, /favoris, /progress 1 25, /lectures. Sources officielles et métadonnées ; aucun téléchargement non autorisé de pages.\nRÉCAP MANGA : /manga Nom, /continue Nom, /series, /video.\nSTUDIO ANIMATION : /animation puis décris ton histoire ; le bot crée localement une vidéo illustrée verticale d'environ 15 secondes. C'est un motion-comic 2D, pas une vraie vidéo 3D. Aucun quota Gemini vidéo.\n\nAutres commandes : /ia, /texte, /creer, /edit, /pdf, /qualite, /voix, /musique, /medias, /projets, /reset, /version.")
+    await reply(update,
+        "📸 1. Envoie les images dans l'ordre de lecture (30 maximum).\n"
+        "🎬 2. Appuie sur CRÉER LA VIDÉO.\n"
+        "🎙️ 3. Le bot génère la narration française, la voix, les sous-titres, la musique et le MP4.\n"
+        "♻️ Pour un nouveau manga, utilise NOUVEAU RÉCAP.\n"
+        "📤 Pour récupérer la dernière vidéo, utilise DERNIÈRE VIDÉO.\n"
+        "Une seule création à la fois pour protéger la mémoire du serveur."
+    )
 
 async def _run_catalogue_search(update, context, title):
     from catalogue import service as catalogue
@@ -471,58 +471,17 @@ async def create_animation_video(update, context, prompt):
 
 async def receive_text(update, context):
     text = (update.message.text or "").strip()
-    if context.user_data.get("awaiting_catalogue_query"):
-        context.user_data["awaiting_catalogue_query"] = False
-        await _run_catalogue_search(update, context, text)
-        return
-    if context.user_data.get("awaiting_animation_prompt"):
-        context.user_data["awaiting_animation_prompt"] = False
-        await create_animation_video(update, context, text)
-        return
-    if context.user_data.get("awaiting_pdf_title"):
-        context.user_data["awaiting_pdf_title"] = False
-        await build_manga_pdf(update, context, text)
-        return
-    if context.user_data.get("awaiting_trim"):
-        context.user_data["awaiting_trim"] = False
-        await trim_video(update, context, text)
-        return
-    if context.user_data.get("awaiting_script"):
-        if len(text) > MAX_SCRIPT:
-            await reply(update, "Narration trop longue.")
-            return
-        current_session = session(update.effective_user.id)
-        current_session["script"] = text
-        persist_script(current_session)
-        context.user_data["awaiting_script"] = False
-        context.user_data["custom_script"] = True
-        await reply(update, "✅ Narration enregistrée.")
-        return
-    if re.search(r"(?i)\b(crée|cree|commence|démarre|demarre)\b.*\b(manga|récap|recap|vidéo|video)\b", text):
-        await series_request(update, context, text)
-        return
-    if re.match(r"(?i)^\s*(continue|continuer|reprends|reprendre)\s*$", text):
-        await series_request(update, context, text, True)
-        return
     actions = {
-        "🤖 ANALYSE IA": ai_script, "✍️ NARRATION": set_script,
-        "📚 MES MANGAS": series_list_command, "🔎 CATALOGUE MANGA": catalogue_command, "⭐ MES FAVORIS": catalogue_favourites_command, "➕ PLUS": more_menu, "⬅️ MENU PRINCIPAL": main_menu,
-        "🎙️ VOIX": voice_menu, "🎵 MUSIQUE": music_menu,
-        "📸 MES MÉDIAS": media_count, "🎬 CRÉER VIDÉO": video_command,
-        "📖 CRÉER MANGA PDF": create_manga_pdf,
-        "🎞️ STUDIO ANIMATION": animation_command,
-        "✂️ ÉDITER VIDÉO": edit_menu, "⚙️ QUALITÉ": quality_menu,
-        "✨ Luminosité +": select_edit_action, "🎨 Contraste +": select_edit_action,
-        "🌈 Saturation +": select_edit_action, "🐢 Ralentir": select_edit_action,
-        "⚡ Accélérer": select_edit_action, "🔇 Sans son": select_edit_action,
-        "🔄 Rotation": select_edit_action, "📱 Format vertical": select_edit_action,
-        "✂️ Couper début/fin": select_edit_action, "↩️ Retour": edit_menu,
-        "📁 MES PROJETS": projects, "♻️ RÉINITIALISER": reset,
-        "🔄 VERSION": version, "❓ AIDE": help_cmd
+        "🎬 CRÉER LA VIDÉO": video_command,
+        "♻️ NOUVEAU RÉCAP": reset,
+        "📤 DERNIÈRE VIDÉO": resend_last_video,
+        "❓ AIDE": help_cmd,
     }
     fn = actions.get(text)
     if fn:
         await fn(update, context)
+    elif text:
+        await reply(update, "📸 Envoie d'abord toutes les images dans l'ordre, puis appuie sur 🎬 CRÉER LA VIDÉO.")
 
 async def download_media(update, context, file_id, name, kind):
     s = session(update.effective_user.id)
@@ -546,8 +505,11 @@ async def receive_photo(update, context):
         return
     p = update.message.photo[-1]
     await download_media(update, context, p.file_id, f"photo_{len(s['photos'])+1:02d}.jpg", "photo")
-    # Les photos sont collectées sans démarrer plusieurs analyses concurrentes.
-    # L'utilisateur déclenche le traitement complet avec /video.
+    await reply(
+        update,
+        f"📸 Image reçue ({len(s['photos'])}/{MAX_PHOTOS}). "
+        "Continue à envoyer les pages dans l'ordre. Quand tu as terminé, appuie sur 🎬 CRÉER LA VIDÉO."
+    ).
 
 async def auto_analyse_after_upload(update, context):
     try:
@@ -1209,22 +1171,15 @@ async def version(update, context):
 
 async def post_init(app):
     db_init()
+    # Le moteur de séries reste initialisé pour préserver les données existantes,
+    # mais ses commandes ne sont plus exposées dans le bot simplifié.
     series_engine.init(DB)
-    from catalogue import service as catalogue
-    catalogue.init(DB)
     commands = [
-        ("start", "Ouvrir le menu"), ("aide", "Afficher l’aide"),
-        ("manga", "Créer ou continuer un récap manga"), ("continue", "Continuer un manga sauvegardé"),
-        ("catalogue", "Rechercher un manga ou manhwa"), ("ajouter", "Ajouter un résultat aux favoris"), ("favoris", "Voir les titres favoris"), ("progress", "Enregistrer le chapitre lu"), ("lectures", "Voir les lectures suivies"),
-        ("animation", "Créer une courte animation illustrée"),
-        ("video", "Créer automatiquement une vidéo depuis les photos"),
-        ("texte", "Ajouter une narration"), ("ia", "Analyser les images"),
-        ("creer", "Créer une vidéo"), ("edit", "Modifier une vidéo"),
-        ("pdf", "Créer un chapitre manga PDF"), ("qualite", "Changer la qualité"),
-        ("voix", "Changer la voix"), ("musique", "Ajouter une musique"),
-        ("medias", "Voir les médias"), ("projets", "Voir les projets"),
+        ("start", "Démarrer le bot"),
+        ("aide", "Afficher les étapes"),
+        ("video", "Créer une vidéo depuis les images envoyées"),
         ("renvoyer", "Renvoyer la dernière vidéo"),
-        ("reset", "Réinitialiser"), ("version", "Afficher la version")
+        ("reset", "Préparer un nouveau récapitulatif"),
     ]
     await app.bot.set_my_commands([BotCommand(name, description) for name, description in commands])
 
@@ -1251,36 +1206,12 @@ def main():
     )
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler("aide", help_cmd))
-    app.add_handler(CommandHandler("manga", manga_command))
-    app.add_handler(CommandHandler("continue", continue_command))
-    app.add_handler(CommandHandler("animation", animation_command))
-    app.add_handler(CommandHandler("series", series_list_command))
-    app.add_handler(CommandHandler("catalogue", catalogue_command))
-    app.add_handler(CommandHandler("ajouter", catalogue_add_command))
-    app.add_handler(CommandHandler("favoris", catalogue_favourites_command))
-    app.add_handler(CommandHandler("progress", catalogue_progress_command))
-    app.add_handler(CommandHandler("lectures", catalogue_reading_command))
     app.add_handler(CommandHandler("video", video_command))
-    app.add_handler(CommandHandler("texte", set_script))
-    app.add_handler(CommandHandler("ia", ai_script))
-    app.add_handler(CommandHandler("creer", create_video))
-    app.add_handler(CommandHandler("edit", edit_menu))
-    app.add_handler(CommandHandler("pdf", create_manga_pdf))
-    app.add_handler(CommandHandler("qualite", quality_menu))
-    app.add_handler(CommandHandler("voix", voice_menu))
-    app.add_handler(CommandHandler("musique", music_menu))
-    app.add_handler(CommandHandler("medias", media_count))
-    app.add_handler(CommandHandler("projets", projects))
     app.add_handler(CommandHandler("renvoyer", resend_last_video))
     app.add_handler(CommandHandler("reset", reset))
-    app.add_handler(CommandHandler("version", version))
-    app.add_handler(CallbackQueryHandler(on_video_choice, pattern="^(make_video|edit_story)$"))
-    app.add_handler(CallbackQueryHandler(dashboard_action, pattern="^dash_"))
     app.add_handler(MessageHandler(filters.PHOTO, receive_photo))
-    app.add_handler(MessageHandler(filters.VIDEO | filters.Document.VIDEO, receive_video))
-    app.add_handler(MessageHandler(filters.AUDIO | filters.VOICE, receive_audio))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, receive_text))
-    print("Anime Révolution AI V5 + catalogue officiel démarré.")
+    print("Anime Révolution AI — mode simple images vers vidéo démarré.")
     # Python 3.14 no longer creates a default event loop implicitly.
     # python-telegram-bot 21.10 expects one when run_polling() starts.
     loop = asyncio.new_event_loop()
