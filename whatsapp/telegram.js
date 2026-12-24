@@ -7,7 +7,7 @@ const send = require('./send')
 const TOKEN = process.env.TELEGRAM_BOT_TOKEN
 const SECRET = process.env.WHATSAPP_CONTROL_SECRET
 const PORT = Number(process.env.WHATSAPP_CONTROL_PORT || 8765)
-const MAX = Math.min(10, Math.max(1, Number(process.env.WHATSAPP_MAX_USERS || 10)))
+const MAX = Math.min(3, Math.max(1, Number(process.env.WHATSAPP_MAX_USERS || 3)))
 const DIR = process.env.WHATSAPP_SESSIONS_DIR || path.join(__dirname, 'sessions')
 
 if (!TOKEN || !SECRET) {
@@ -46,21 +46,27 @@ async function connect(id, phone, entry = {phone}) {
   entry.connected = false
   sock.ev.on('creds.update', saveCreds)
 
-  let asked = false
+  let pairingStarted = false
   sock.ev.on('connection.update', async ({connection, lastDisconnect, qr}) => {
     if (entry.stopped) return
-    if (qr && !asked && !state.creds.registered) {
-      asked = true
-      try {
-        const code = await sock.requestPairingCode(phone)
-        await say(id,
-          '🔐 Code de liaison WhatsApp : ' + code +
-          '\n\nSur WhatsApp : Appareils connectés → Connecter un appareil → Connecter avec le numéro de téléphone.' +
-          '\n\nNe partage jamais ce code.')
-      } catch (e) {
-        console.error('[WhatsApp pairing]', e.message)
-        await say(id, 'Impossible de générer le code de liaison. Vérifie le numéro puis réessaie avec /wa_stop et /wa_connect.')
-      }
+    // Baileys ne fournit pas toujours un QR quand on utilise le code de liaison.
+    // L'état "connecting" est donc aussi utilisé pour déclencher la demande.
+    if ((connection === 'connecting' || qr) && !pairingStarted && !state.creds.registered) {
+      pairingStarted = true
+      setTimeout(async () => {
+        if (entry.stopped || state.creds.registered) return
+        try {
+          const code = await sock.requestPairingCode(phone)
+          await say(id,
+            '🔐 Code de liaison WhatsApp : ' + code +
+            '\n\nSur WhatsApp : Appareils connectés → Connecter un appareil → Connecter avec le numéro de téléphone.' +
+            '\n\nNe partage jamais ce code.')
+        } catch (e) {
+          pairingStarted = false
+          console.error('[WhatsApp pairing]', e.stack || e.message)
+          await say(id, 'Impossible de générer le code de liaison : ' + String(e.message || e).slice(0, 250) + '\nVérifie le numéro puis relance /wa_connect.')
+        }
+      }, 2500)
     }
     if (connection === 'open') {
       entry.connected = true
@@ -110,6 +116,10 @@ async function connect(id, phone, entry = {phone}) {
 }
 
 async function handleControl(req, res) {
+  if (req.url === '/health' && req.method === 'GET') {
+    res.writeHead(200, {'Content-Type':'application/json'})
+    return res.end(JSON.stringify({ok:true, service:'baileys'}))
+  }
   if (req.headers['x-wa-secret'] !== SECRET) {
     res.writeHead(403); return res.end('forbidden')
   }
