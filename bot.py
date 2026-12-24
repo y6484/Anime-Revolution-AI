@@ -51,7 +51,7 @@ KEYBOARD = InlineKeyboardMarkup([
     [InlineKeyboardButton("🤖 ANALYSE IA", callback_data="dash_ai"), InlineKeyboardButton("✍️ NARRATION", callback_data="dash_script")],
     [InlineKeyboardButton("🎙️ VOIX", callback_data="dash_voice"), InlineKeyboardButton("🎵 MUSIQUE", callback_data="dash_music")],
     [InlineKeyboardButton("📸 MES MÉDIAS", callback_data="dash_media"), InlineKeyboardButton("🎬 CRÉER VIDÉO", callback_data="dash_video")],
-    [InlineKeyboardButton("🎥 STUDIO ANIMATION 3D", callback_data="dash_animation")],
+    [InlineKeyboardButton("🎞️ STUDIO ANIMATION", callback_data="dash_animation")],
     [InlineKeyboardButton("✂️ ÉDITER VIDÉO", callback_data="dash_edit"), InlineKeyboardButton("📖 MANGA PDF", callback_data="dash_pdf")],
     [InlineKeyboardButton("⚙️ QUALITÉ", callback_data="dash_quality"), InlineKeyboardButton("❓ AIDE", callback_data="dash_help")],
     [InlineKeyboardButton("♻️ RÉINITIALISER", callback_data="dash_reset"), InlineKeyboardButton("🔄 VERSION", callback_data="dash_version")]
@@ -114,7 +114,7 @@ async def reply(update, text):
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.effective_message.reply_text(
-        "🎬 ANIME RÉVOLUTION AI\n\nV5 + STUDIO 3D : écris « Crée un récap de Black Clover » pour le récap manga, ou utilise /animation pour créer un court-métrage 3D original. /series affiche tes mangas sauvegardés. Tu peux aussi envoyer des photos puis utiliser /video.",
+        "🎬 ANIME RÉVOLUTION AI\n\nV5 + STUDIO 3D : écris « Crée un récap de Black Clover » pour le récap manga, ou utilise /animation pour créer une courte animation illustrée sans quota vidéo externe. /series affiche tes mangas sauvegardés. Tu peux aussi envoyer des photos puis utiliser /video.",
         reply_markup=KEYBOARD
     )
 
@@ -290,7 +290,7 @@ async def continue_command(update, context):
 
 
 async def animation_command(update, context):
-    """Ask for a story prompt or create a clip directly from /animation text."""
+    """Create a local illustrated motion-comic without a paid video API."""
     prompt = " ".join(context.args).strip()
     if prompt:
         await create_animation_video(update, context, prompt)
@@ -298,26 +298,22 @@ async def animation_command(update, context):
     context.user_data["awaiting_animation_prompt"] = True
     await reply(
         update,
-        "🎥 STUDIO ANIMATION 3D\n\n"
-        "Décris ton histoire en quelques phrases : personnages originaux, lieu, "
-        "action et ambiance.\n\n"
-        "Je vais demander un clip 3D vertical d'environ 15 secondes. "
-        "Exemple : « Un nouvel élève arrive dans une classe, les autres se retournent "
-        "et le professeur lui souhaite la bienvenue. »\n\n"
+        "🎞️ STUDIO ANIMATION — MODE GRATUIT\\n\\n"
+        "Décris ton histoire en quelques phrases : personnages, lieu, action et ambiance.\\n"
+        "Le serveur fabrique une courte vidéo illustrée verticale avec mouvements de caméra doux.\\n\\n"
+        "Important : c'est un motion-comic 2D (scènes illustrées animées), pas une vraie vidéo 3D générée par IA. "
+        "Aucune clé Gemini vidéo n'est nécessaire.\\n\\n"
         "Envoie maintenant ton idée."
     )
 
 
 async def create_animation_video(update, context, prompt):
-    if not GEMINI_KEY:
-        await reply(update, "❌ GEMINI_API_KEY est absente. Le Studio 3D ne peut pas appeler le service vidéo.")
-        return
     prompt = (prompt or "").strip()
     if not prompt:
         await reply(update, "Décris l'histoire à animer.")
         return
-    if len(prompt) > 5000:
-        await reply(update, "Ton idée est trop longue. Résume-la en moins de 5 000 caractères.")
+    if len(prompt) > 1800:
+        await reply(update, "Ton idée est trop longue. Résume-la en moins de 1 800 caractères.")
         return
     if ACTIVE_JOBS:
         await reply(update, "⏳ Une création est déjà en cours sur le serveur. Attends sa fin.")
@@ -326,24 +322,24 @@ async def create_animation_video(update, context, prompt):
     uid = update.effective_user.id
     s = session(uid)
     ACTIVE_JOBS.add(uid)
-    output = s["folder"] / f"animation_3d_{int(time.time())}.mp4"
+    output = s["folder"] / f"animation_locale_{int(time.time())}.mp4"
     status = await update.effective_message.reply_text(
-        "🎥 Studio 3D : préparation de ton histoire…\n"
-        "Le rendu vidéo peut prendre plusieurs minutes."
+        "🎞️ Studio Animation : création de 4 scènes illustrées…\\n"
+        "Rendu local FFmpeg, sans appel à Gemini vidéo."
     )
     try:
-        await asyncio.to_thread(animation_engine.generate_video, GEMINI_KEY, prompt, output)
-        if not output.is_file() or output.stat().st_size < 100_000:
-            raise RuntimeError("Le service n'a pas créé un fichier MP4 valide.")
+        await asyncio.to_thread(animation_engine.generate_video, prompt, output)
+        if not output.is_file() or output.stat().st_size < 20_000:
+            raise RuntimeError("Le moteur local n'a pas créé un MP4 valide.")
 
         send_path = output
         if output.stat().st_size > 48 * 1024 * 1024:
             compressed = output.with_name(output.stem + "_telegram.mp4")
             await asyncio.to_thread(
-                run, "ffmpeg", "-y", "-i", str(output),
-                "-vf", "scale=720:1280:force_original_aspect_ratio=decrease,pad=720:1280:(ow-iw)/2:(oh-ih)/2",
-                "-c:v", "libx264", "-preset", "ultrafast", "-crf", "30",
-                "-c:a", "aac", "-b:a", "96k", "-movflags", "+faststart", str(compressed)
+                run, "ffmpeg", "-y", "-threads", "1", "-i", str(output),
+                "-vf", "scale=360:640:flags=fast_bilinear",
+                "-c:v", "libx264", "-preset", "ultrafast", "-crf", "31",
+                "-an", "-movflags", "+faststart", str(compressed)
             )
             if compressed.is_file() and compressed.stat().st_size < 49 * 1024 * 1024:
                 send_path = compressed
@@ -352,23 +348,23 @@ async def create_animation_video(update, context, prompt):
         with sqlite3.connect(DB) as con:
             con.execute(
                 "INSERT INTO projects(user_id,title,output_path,status) VALUES(?,?,?,?)",
-                (uid, "Animation 3D", str(output), "animation_done")
+                (uid, "Animation illustrée locale", str(output), "animation_done")
             )
         if send_path.stat().st_size >= 49 * 1024 * 1024:
             await status.edit_text(
-                "✅ Le clip 3D est créé et conservé sur le serveur, mais il dépasse la limite d'envoi Telegram."
+                "✅ L'animation est créée et conservée sur le serveur, mais elle dépasse la limite d'envoi Telegram."
             )
             return
-        await status.edit_text("✅ Animation 3D terminée ! Envoi sur Telegram…")
+        await status.edit_text("📤 Animation terminée. Envoi sur Telegram…")
         with send_path.open("rb") as video_file:
             await update.effective_message.reply_video(
                 video_file, supports_streaming=True,
-                caption="🎥 Anime Révolution AI — Studio Animation 3D",
+                caption="🎞️ Anime Révolution AI — Animation illustrée locale",
                 read_timeout=300, write_timeout=1800, connect_timeout=60, pool_timeout=90
             )
-        await status.edit_text("✅ Ton animation 3D est prête !")
+        await status.edit_text("✅ Ton animation illustrée est prête !")
     except Exception as exc:
-        await status.edit_text("❌ Studio 3D : " + str(exc)[:650])
+        await status.edit_text("❌ Studio Animation : " + str(exc)[:650])
     finally:
         ACTIVE_JOBS.discard(uid)
 
@@ -409,7 +405,7 @@ async def receive_text(update, context):
         "🎙️ VOIX": voice_menu, "🎵 MUSIQUE": music_menu,
         "📸 MES MÉDIAS": media_count, "🎬 CRÉER VIDÉO": video_command,
         "📖 CRÉER MANGA PDF": create_manga_pdf,
-        "🎥 STUDIO ANIMATION 3D": animation_command,
+        "🎞️ STUDIO ANIMATION": animation_command,
         "✂️ ÉDITER VIDÉO": edit_menu, "⚙️ QUALITÉ": quality_menu,
         "✨ Luminosité +": select_edit_action, "🎨 Contraste +": select_edit_action,
         "🌈 Saturation +": select_edit_action, "🐢 Ralentir": select_edit_action,
