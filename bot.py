@@ -42,19 +42,13 @@ PHOTO_ANALYSIS_TASKS = {}
 AUTO_ANALYSIS_DELAY = float(os.getenv("AUTO_ANALYSIS_DELAY", "5"))
 
 KEYBOARD = InlineKeyboardMarkup([
-    [InlineKeyboardButton("🌐 DASHBOARD", callback_data="dash_home")],
-    [InlineKeyboardButton("🧊 OVERVIEW", callback_data="dash_overview"), InlineKeyboardButton("💎 VIP CLUB", callback_data="dash_vip")],
-    [InlineKeyboardButton("🎁 DAILY REWARD", callback_data="dash_reward"), InlineKeyboardButton("🎮 GAMES", callback_data="dash_games")],
-    [InlineKeyboardButton("🚀 CREATE PANEL", callback_data="dash_create"), InlineKeyboardButton("📦 MY PROJECTS", callback_data="dash_projects")],
-    [InlineKeyboardButton("👛 MY WALLET", callback_data="dash_wallet"), InlineKeyboardButton("💳 BUY CREDITS", callback_data="dash_credits")],
-    [InlineKeyboardButton("🏷️ REDEEM", callback_data="dash_redeem"), InlineKeyboardButton("🎁 REFERRALS", callback_data="dash_referrals")],
+    [InlineKeyboardButton("📚 MES MANGAS", callback_data="dash_series"), InlineKeyboardButton("🎬 CRÉER UN RÉCAP", callback_data="dash_video")],
     [InlineKeyboardButton("🤖 ANALYSE IA", callback_data="dash_ai"), InlineKeyboardButton("✍️ NARRATION", callback_data="dash_script")],
+    [InlineKeyboardButton("🎞️ STUDIO ANIMATION", callback_data="dash_animation"), InlineKeyboardButton("📸 MES MÉDIAS", callback_data="dash_media")],
     [InlineKeyboardButton("🎙️ VOIX", callback_data="dash_voice"), InlineKeyboardButton("🎵 MUSIQUE", callback_data="dash_music")],
-    [InlineKeyboardButton("📸 MES MÉDIAS", callback_data="dash_media"), InlineKeyboardButton("🎬 CRÉER VIDÉO", callback_data="dash_video")],
-    [InlineKeyboardButton("🎞️ STUDIO ANIMATION", callback_data="dash_animation")],
     [InlineKeyboardButton("✂️ ÉDITER VIDÉO", callback_data="dash_edit"), InlineKeyboardButton("📖 MANGA PDF", callback_data="dash_pdf")],
-    [InlineKeyboardButton("⚙️ QUALITÉ", callback_data="dash_quality"), InlineKeyboardButton("❓ AIDE", callback_data="dash_help")],
-    [InlineKeyboardButton("♻️ RÉINITIALISER", callback_data="dash_reset"), InlineKeyboardButton("🔄 VERSION", callback_data="dash_version")]
+    [InlineKeyboardButton("⚙️ QUALITÉ", callback_data="dash_quality"), InlineKeyboardButton("📁 MES PROJETS", callback_data="dash_projects")],
+    [InlineKeyboardButton("♻️ RÉINITIALISER", callback_data="dash_reset"), InlineKeyboardButton("❓ AIDE", callback_data="dash_help")]
 ])
 
 def db_init():
@@ -114,12 +108,12 @@ async def reply(update, text):
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.effective_message.reply_text(
-        "🎬 ANIME RÉVOLUTION AI\n\nV5 + STUDIO ANIMATION : écris « Crée un récap de Black Clover » pour le récap manga, ou utilise /animation pour créer une courte animation illustrée sans quota vidéo externe. /series affiche tes mangas sauvegardés. Tu peux aussi envoyer des photos puis utiliser /video.",
+        "🎬 ANIME RÉVOLUTION AI\n\nBienvenue ! Choisis une fonction ci-dessous. Pour un récap, écris simplement : « Crée un récap de Black Clover ». Tes mangas sauvegardés sont accessibles dans MES MANGAS.",
         reply_markup=KEYBOARD
     )
 
 async def dashboard(update, context):
-    await update.effective_message.reply_text("🌐 ANIME RÉVOLUTION AI — DASHBOARD\nChoisis une fonctionnalité :", reply_markup=KEYBOARD)
+    await update.effective_message.reply_text("🎬 ANIME RÉVOLUTION AI\nChoisis une fonction :", reply_markup=KEYBOARD)
 
 async def help_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await reply(update, "RÉCAP MANGA : /manga Nom, /continue Nom, /series, /video.\nSTUDIO ANIMATION : /animation puis décris ton histoire ; le bot crée localement une vidéo illustrée verticale d'environ 15 secondes. C'est un motion-comic 2D, pas une vraie vidéo 3D. Aucun quota Gemini vidéo.\n\nAutres commandes : /ia, /texte, /creer, /edit, /pdf, /qualite, /voix, /musique, /medias, /projets, /reset, /version.")
@@ -609,31 +603,12 @@ async def dashboard_action(update, context):
     action = query.data
     if action == "dash_home":
         await query.message.edit_text(
-            "🌐 ANIME RÉVOLUTION AI — DASHBOARD\nChoisis une fonctionnalité :",
-            reply_markup=KEYBOARD
-        )
-        return
-    if action == "dash_overview":
-        s = session(update.effective_user.id)
-        await query.message.edit_text(
-            f"🧊 OVERVIEW\nPhotos : {len(s['photos'])}/{MAX_PHOTOS}\nVidéos : {len(s['videos'])}\nMusique : {'oui' if s['music'] else 'non'}\nQualité : {s['quality']}p\nVoix : {'masculine' if s['voice']=='male' else 'féminine'}",
-            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ RETOUR AU DASHBOARD", callback_data="dash_home")]])
-        )
-        return
-    inactive = {
-        "dash_vip": "💎 VIP CLUB", "dash_reward": "🎁 DAILY REWARD",
-        "dash_games": "🎮 GAMES", "dash_wallet": "👛 MY WALLET",
-        "dash_credits": "💳 BUY CREDITS", "dash_redeem": "🏷️ REDEEM",
-        "dash_referrals": "🎁 REFERRALS"
-    }
-    if action in inactive:
-        await query.message.reply_text(
-            inactive[action] + "\nCette section n’est pas activée : aucune fonction de paiement, crédit ou récompense n’est simulée.",
+            "🎬 ANIME RÉVOLUTION AI\nChoisis une fonction :",
             reply_markup=KEYBOARD
         )
         return
     routes = {
-        "dash_create": video_command, "dash_video": video_command,
+        "dash_series": series_list_command, "dash_video": video_command,
         "dash_ai": ai_script, "dash_script": set_script,
         "dash_voice": voice_menu, "dash_music": music_menu,
         "dash_media": media_count, "dash_edit": edit_menu,
