@@ -909,13 +909,11 @@ async def resend_last_video(update, context):
     status = await update.effective_message.reply_text(f"📤 Renvoi de la vidéo ({size_mb:.1f} Mo)…")
     try:
         with path.open("rb") as video_file:
-            await asyncio.wait_for(
-                update.effective_message.reply_video(
-                    video_file, supports_streaming=True,
-                    caption="🎬 Anime Révolution AI — vidéo renvoyée",
-                    read_timeout=180, write_timeout=180, connect_timeout=30, pool_timeout=30
-                ),
-                timeout=240
+            # Même délai long que l'envoi principal : ne pas annuler un upload lent.
+            await update.effective_message.reply_video(
+                video_file, supports_streaming=True,
+                caption="🎬 Anime Révolution AI — vidéo renvoyée",
+                read_timeout=300, write_timeout=1800, connect_timeout=60, pool_timeout=90
             )
         await status.edit_text("✅ Vidéo renvoyée avec succès !")
     except Exception as exc:
@@ -938,6 +936,7 @@ async def reset(update, context):
             Path(p).unlink(missing_ok=True)
         if old["music"]:
             Path(old["music"]).unlink(missing_ok=True)
+        (old["folder"] / "narration.txt").unlink(missing_ok=True)
     await reply(update, "♻️ Session réinitialisée. Les exports enregistrés ne sont pas supprimés.")
 
 async def version(update, context):
