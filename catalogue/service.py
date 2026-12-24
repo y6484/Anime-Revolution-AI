@@ -141,13 +141,11 @@ def set_progress(db_path, user_id, work_id, title, chapter):
             (int(user_id), int(work_id), title, str(chapter)[:80]))
 
 def official_search_links(title):
-    # Search landing pages only. No claim is made that a title/chapter is present.
-    from urllib.parse import quote_plus
-    q = quote_plus(title)
+    # Stable official homepages only; users search within each platform.
     return [
-        ("MANGA Plus — rechercher", f"https://mangaplus.shueisha.co.jp/search?title={q}"),
-        ("WEBTOON — rechercher", f"https://www.webtoons.com/en/search?keyword={q}"),
-        ("Tapas — rechercher", f"https://tapas.io/search?q={q}"),
+        ("Ouvrir MANGA Plus", "https://mangaplus.shueisha.co.jp/"),
+        ("Ouvrir WEBTOON", "https://www.webtoons.com/"),
+        ("Ouvrir Tapas", "https://tapas.io/"),
     ]
 
 def format_results(results):
