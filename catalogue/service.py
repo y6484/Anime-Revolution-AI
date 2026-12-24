@@ -10,7 +10,6 @@ import sqlite3
 import urllib.error
 import urllib.request
 from html import escape
-from pathlib import Path
 
 ANILIST_URL = "https://graphql.anilist.co"
 QUERY = """
@@ -114,8 +113,7 @@ def search(title, limit=8):
         raise ValueError("Écris au moins deux caractères pour rechercher un titre.")
     if len(title) > 80:
         raise ValueError("Le titre est trop long (80 caractères maximum).")
-    results = [_ for _ in (_normalize for _normalize in map(normalize, _request_anilist(title)))][:limit]
-    return results
+    return [normalize(item) for item in _request_anilist(title)[:limit]]
 
 def save_favourite(db_path, user_id, work):
     init(db_path)
