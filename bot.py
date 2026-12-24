@@ -852,6 +852,41 @@ async def trim_video(update, context, value):
         else: await status.edit_text("Vidéo découpée et enregistrée sur le serveur.")
     except Exception as e: await status.edit_text("❌ Erreur découpage : " + str(e)[:450])
     finally: ACTIVE_JOBS.discard(uid)
+async def resend_last_video(update, context):
+    """Resend the latest completed MP4 without rebuilding it."""
+    uid = update.effective_user.id
+    with sqlite3.connect(DB) as con:
+        row = con.execute(
+            "SELECT output_path,title FROM projects WHERE user_id=? AND status='done' ORDER BY id DESC LIMIT 1",
+            (uid,)
+        ).fetchone()
+    if not row:
+        await reply(update, "Aucune vidéo terminée à renvoyer. Crée d'abord une vidéo avec /video.")
+        return
+    path = Path(row[0])
+    if not path.is_file():
+        await reply(update, "La dernière vidéo n'est plus présente sur le serveur. Il faudra la recréer.")
+        return
+    size_mb = path.stat().st_size / (1024 * 1024)
+    if size_mb > 49:
+        await reply(update, f"Cette vidéo fait {size_mb:.1f} Mo, au-dessus de la limite Telegram de 49 Mo.")
+        return
+    status = await update.effective_message.reply_text(f"📤 Renvoi de la vidéo ({size_mb:.1f} Mo)…")
+    try:
+        with path.open("rb") as video_file:
+            await asyncio.wait_for(
+                update.effective_message.reply_video(
+                    video_file, supports_streaming=True,
+                    caption="🎬 Anime Révolution AI — vidéo renvoyée",
+                    read_timeout=180, write_timeout=180, connect_timeout=30, pool_timeout=30
+                ),
+                timeout=240
+            )
+        await status.edit_text("✅ Vidéo renvoyée avec succès !")
+    except Exception as exc:
+        await status.edit_text("❌ Renvoi impossible : " + str(exc)[:450])
+
+
 async def projects(update, context):
     with sqlite3.connect(DB) as con:
         rows = con.execute("SELECT id,title,status FROM projects WHERE user_id=? ORDER BY id DESC LIMIT 10",(update.effective_user.id,)).fetchall()
@@ -885,6 +920,7 @@ async def post_init(app):
         ("pdf", "Créer un chapitre manga PDF"), ("qualite", "Changer la qualité"),
         ("voix", "Changer la voix"), ("musique", "Ajouter une musique"),
         ("medias", "Voir les médias"), ("projets", "Voir les projets"),
+        ("renvoyer", "Renvoyer la dernière vidéo"),
         ("reset", "Réinitialiser"), ("version", "Afficher la version")
     ]
     await app.bot.set_my_commands([BotCommand(name, description) for name, description in commands])
@@ -926,6 +962,7 @@ def main():
     app.add_handler(CommandHandler("musique", music_menu))
     app.add_handler(CommandHandler("medias", media_count))
     app.add_handler(CommandHandler("projets", projects))
+    app.add_handler(CommandHandler("renvoyer", resend_last_video))
     app.add_handler(CommandHandler("reset", reset))
     app.add_handler(CommandHandler("version", version))
     app.add_handler(CallbackQueryHandler(on_video_choice, pattern="^(make_video|edit_story)$"))
