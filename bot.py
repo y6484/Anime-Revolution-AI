@@ -737,19 +737,22 @@ async def create_video(update, context):
         print(f"[TELEGRAM_UPLOAD] Début envoi: {final.name}, {size_mb:.2f} Mo", flush=True)
         await status.edit_text(f"📤 Vidéo créée ({size_mb:.1f} Mo). Envoi sur Telegram…")
         try:
+            # L'envoi d'un MP4 de 30–49 Mo peut être lent sur un hébergement mutualisé.
+            # Ne pas envelopper l'upload dans asyncio.wait_for : l'annulation peut
+            # attendre la fermeture du flux HTTP et laisser le statut bloqué.
             with final.open("rb") as video_file:
-                await asyncio.wait_for(
-                    update.effective_message.reply_video(
-                        video_file, supports_streaming=True, caption="🎬 Anime Révolution AI V5",
-                        read_timeout=180, write_timeout=180, connect_timeout=30, pool_timeout=30
-                    ),
-                    timeout=240
+                await update.effective_message.reply_video(
+                    video_file, supports_streaming=True, caption="🎬 Anime Révolution AI V5",
+                    read_timeout=180, write_timeout=900, connect_timeout=60, pool_timeout=60
                 )
-        except asyncio.TimeoutError as upload_error:
+        except Exception as upload_error:
+            print(
+                f"[TELEGRAM_UPLOAD] Échec après tentative: {type(upload_error).__name__}: {upload_error}",
+                flush=True
+            )
             raise RuntimeError(
-                "Telegram n'a pas terminé l'envoi en 4 minutes. "
-                "La vidéo reste enregistrée dans les projets du serveur. "
-                "Vérifie la connexion sortante de KELVHOST et la taille du fichier."
+                "Échec de l'envoi Telegram. La vidéo reste sauvegardée sur le serveur. "
+                f"Détail : {type(upload_error).__name__}: {str(upload_error)[:350]}"
             ) from upload_error
         print(f"[TELEGRAM_UPLOAD] Envoi terminé: {final.name}", flush=True)
         await status.edit_text("✅ Vidéo terminée et envoyée !")
