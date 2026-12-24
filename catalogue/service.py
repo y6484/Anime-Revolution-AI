@@ -27,6 +27,8 @@ query ($search: String!) {
       countryOfOrigin
       chapters
       volumes
+      startDate { year }
+      staff(perPage: 3, sort: RELEVANCE) { edges { node { name { full } } role } }
     }
   }
 }
@@ -105,6 +107,14 @@ def normalize(item):
         "origin": origin,
         "media_type": media_type,
         "chapters": item.get("chapters"),
+        "volumes": item.get("volumes"),
+        "year": (item.get("startDate") or {}).get("year"),
+        "authors": list(dict.fromkeys(
+            edge.get("node", {}).get("name", {}).get("full", "")
+            for edge in (item.get("staff") or {}).get("edges", [])
+            if edge.get("role") and any(word in edge["role"].casefold() for word in ("story", "art", "author", "original"))
+            and edge.get("node", {}).get("name", {}).get("full")
+        )),
     }
 
 def search(title, limit=8):
@@ -177,34 +187,44 @@ def set_progress(db_path, user_id, work_id, title, chapter):
             (int(user_id), int(work_id), title, str(chapter)[:80]))
 
 def official_search_links(title, media_type=""):
-    """Return only platforms relevant to the work's origin/type.
+    """Build official platform entry/search links without claiming availability."""
+    from urllib.parse import quote_plus
 
-    Links are official platform homepages; availability of a specific title
-    must always be checked on the platform itself.
-    """
     kind = (media_type or "").casefold()
+    query = quote_plus((title or "").strip())
     if kind == "manga":
-        return [("Ouvrir MANGA Plus (mangas)", "https://mangaplus.shueisha.co.jp/")]
+        # MANGA Plus exposes title search in its official site UI; avoid
+        # inventing an undocumented query route.
+        return [("Ouvrir MANGA Plus — rechercher le titre", "https://mangaplus.shueisha.co.jp/")]
     if kind == "manhwa/webtoon":
-        return [
-            ("Ouvrir WEBTOON (webtoons/manhwas)", "https://www.webtoons.com/"),
-            ("Ouvrir Tapas (comics/manhwas)", "https://tapas.io/"),
-        ]
-    return [
-        ("Ouvrir MANGA Plus", "https://mangaplus.shueisha.co.jp/"),
-        ("Ouvrir WEBTOON", "https://www.webtoons.com/"),
-        ("Ouvrir Tapas", "https://tapas.io/"),
-    ]
+        return [("Rechercher sur WEBTOON", f"https://www.webtoons.com/en/search?keyword={query}")]
+    return []
 
 def format_results(results):
     if not results:
         return "Aucun titre correspondant trouvé dans le catalogue de métadonnées."
-    lines = ["🔎 <b>Résultats du catalogue</b>", "Les résultats décrivent les œuvres ; ils ne garantissent pas l'accès aux chapitres."]
+    lines = [
+        "🔎 <b>Résultats du catalogue</b>",
+        "Fiches informatives : les chapitres et la disponibilité doivent être vérifiés sur la plateforme officielle."
+    ]
     for i, work in enumerate(results, 1):
         title = escape(work["title"])
         kind = escape(work["media_type"])
         fmt = escape(str(work["format"]))
         origin = escape(work.get("origin") or "Non précisée")
+        status = escape(str(work.get("status") or "Non précisé").replace("_", " ").title())
+        year = escape(str(work.get("year") or "Non précisée"))
+        chapters = escape(str(work.get("chapters") or "Non précisé"))
+        authors = escape(", ".join(work.get("authors") or []) or "Non précisés")
+        genres = escape(", ".join(work.get("genres") or []) or "Non précisés")
         desc = escape(work["description"] or "Aucun synopsis disponible.")
-        lines.append(f"\n<b>{i}. {title}</b> — {kind}\nFormat : {fmt}\nOrigine : {origin}\n{desc}\n<a href=\"{escape(work['url'], quote=True)}\">Fiche AniList</a>")
-    return "\n".join(lines)
+        lines.append(
+            f"\\n<b>{i}. {title}</b> — {kind}\\n"
+            f"Format : {fmt}\\nOrigine : {origin}\\n"
+            f"Statut : {status}\\nAnnée : {year}\\n"
+            f"Auteur(s) : {authors}\\nChapitres annoncés : {chapters}\\n"
+            f"Genres : {genres}\\n{desc}\\n"
+            f"<a href=\\\"{escape(work['url'], quote=True)}\\\">Fiche AniList</a>\\n"
+            f"Disponibilité officielle : non vérifiée"
+        )
+    return "\\n".join(lines)
