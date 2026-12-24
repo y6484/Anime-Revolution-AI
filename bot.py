@@ -41,15 +41,20 @@ ACTIVE_JOBS = set()
 PHOTO_ANALYSIS_TASKS = {}
 AUTO_ANALYSIS_DELAY = float(os.getenv("AUTO_ANALYSIS_DELAY", "5"))
 
-KEYBOARD = InlineKeyboardMarkup([
-    [InlineKeyboardButton("📚 MES MANGAS", callback_data="dash_series"), InlineKeyboardButton("🎬 CRÉER UN RÉCAP", callback_data="dash_video")],
-    [InlineKeyboardButton("🤖 ANALYSE IA", callback_data="dash_ai"), InlineKeyboardButton("✍️ NARRATION", callback_data="dash_script")],
-    [InlineKeyboardButton("🎞️ STUDIO ANIMATION", callback_data="dash_animation"), InlineKeyboardButton("📸 MES MÉDIAS", callback_data="dash_media")],
-    [InlineKeyboardButton("🎙️ VOIX", callback_data="dash_voice"), InlineKeyboardButton("🎵 MUSIQUE", callback_data="dash_music")],
-    [InlineKeyboardButton("✂️ ÉDITER VIDÉO", callback_data="dash_edit"), InlineKeyboardButton("📖 MANGA PDF", callback_data="dash_pdf")],
-    [InlineKeyboardButton("⚙️ QUALITÉ", callback_data="dash_quality"), InlineKeyboardButton("📁 MES PROJETS", callback_data="dash_projects")],
-    [InlineKeyboardButton("♻️ RÉINITIALISER", callback_data="dash_reset"), InlineKeyboardButton("❓ AIDE", callback_data="dash_help")]
-])
+KEYBOARD = ReplyKeyboardMarkup([
+    ["🎬 CRÉER UN RÉCAP", "📚 MES MANGAS"],
+    ["🤖 ANALYSE IA", "✍️ NARRATION"],
+    ["🎞️ STUDIO ANIMATION", "📸 MES MÉDIAS"],
+    ["🎙️ VOIX", "🎵 MUSIQUE"],
+    ["✂️ ÉDITER VIDÉO", "📖 MANGA PDF"],
+    ["📁 MES PROJETS", "➕ PLUS"]
+], resize_keyboard=True, is_persistent=True)
+
+MORE_KEYBOARD = ReplyKeyboardMarkup([
+    ["⚙️ QUALITÉ", "❓ AIDE"],
+    ["♻️ RÉINITIALISER", "🔄 VERSION"],
+    ["⬅️ MENU PRINCIPAL"]
+], resize_keyboard=True, is_persistent=True)
 
 def db_init():
     with sqlite3.connect(DB) as con:
@@ -107,15 +112,19 @@ async def reply(update, text):
     await update.effective_message.reply_text(text)
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    # Remove any old persistent reply keyboard left by previous bot versions.
-    await update.effective_message.reply_text("Menu mis à jour.", reply_markup=ReplyKeyboardRemove())
     await update.effective_message.reply_text(
-        "🎬 ANIME RÉVOLUTION AI\n\nBienvenue ! Choisis une fonction ci-dessous. Pour un récap, écris simplement : « Crée un récap de Black Clover ». Tes mangas sauvegardés sont accessibles dans MES MANGAS.",
+        "🎬 ANIME RÉVOLUTION AI\n\nBienvenue ! Utilise le menu simple en bas de l’écran. Pour lancer un récap, tu peux aussi écrire : « Crée un récap de Black Clover ».",
         reply_markup=KEYBOARD
     )
 
 async def dashboard(update, context):
-    await update.effective_message.reply_text("🎬 ANIME RÉVOLUTION AI\nChoisis une fonction :", reply_markup=KEYBOARD)
+    await update.effective_message.reply_text("🎬 ANIME RÉVOLUTION AI\nMenu principal :", reply_markup=KEYBOARD)
+
+async def more_menu(update, context):
+    await update.effective_message.reply_text("➕ PLUS — réglages et outils :", reply_markup=MORE_KEYBOARD)
+
+async def main_menu(update, context):
+    await update.effective_message.reply_text("🎬 MENU PRINCIPAL :", reply_markup=KEYBOARD)
 
 async def help_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await reply(update, "RÉCAP MANGA : /manga Nom, /continue Nom, /series, /video.\nSTUDIO ANIMATION : /animation puis décris ton histoire ; le bot crée localement une vidéo illustrée verticale d'environ 15 secondes. C'est un motion-comic 2D, pas une vraie vidéo 3D. Aucun quota Gemini vidéo.\n\nAutres commandes : /ia, /texte, /creer, /edit, /pdf, /qualite, /voix, /musique, /medias, /projets, /reset, /version.")
@@ -397,7 +406,7 @@ async def receive_text(update, context):
         await series_request(update, context, text, True)
         return
     actions = {
-        "🤖 ANALYSE IA": ai_script, "✍️ NARRATION": set_script,
+        "🤖 ANALYSE IA": ai_script, "✍️ NARRATION": set_script,\n        "📚 MES MANGAS": series_list_command, "➕ PLUS": more_menu, "⬅️ MENU PRINCIPAL": main_menu,
         "🎙️ VOIX": voice_menu, "🎵 MUSIQUE": music_menu,
         "📸 MES MÉDIAS": media_count, "🎬 CRÉER VIDÉO": video_command,
         "📖 CRÉER MANGA PDF": create_manga_pdf,
