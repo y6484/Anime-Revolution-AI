@@ -74,6 +74,7 @@ def ensure_node_runtime():
     version_text = subprocess.check_output([str(node), "--version"], text=True, timeout=10).strip()
     if int(version_text.lstrip("v").split(".")[0]) < 20:
         raise RuntimeError(f"Node.js 20+ requis, version obtenue : {version_text}")
+    os.environ["PATH"] = str(node.parent) + os.pathsep + os.environ.get("PATH", "")
     print(f"[WhatsApp] Node.js privé prêt : {version_text}")
     return str(node), str(npm)
 
