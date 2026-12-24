@@ -114,7 +114,7 @@ async def reply(update, text):
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.effective_message.reply_text(
-        "🎬 ANIME RÉVOLUTION AI\n\nV5 + STUDIO 3D : écris « Crée un récap de Black Clover » pour le récap manga, ou utilise /animation pour créer une courte animation illustrée sans quota vidéo externe. /series affiche tes mangas sauvegardés. Tu peux aussi envoyer des photos puis utiliser /video.",
+        "🎬 ANIME RÉVOLUTION AI\n\nV5 + STUDIO ANIMATION : écris « Crée un récap de Black Clover » pour le récap manga, ou utilise /animation pour créer une courte animation illustrée sans quota vidéo externe. /series affiche tes mangas sauvegardés. Tu peux aussi envoyer des photos puis utiliser /video.",
         reply_markup=KEYBOARD
     )
 
@@ -122,7 +122,7 @@ async def dashboard(update, context):
     await update.effective_message.reply_text("🌐 ANIME RÉVOLUTION AI — DASHBOARD\nChoisis une fonctionnalité :", reply_markup=KEYBOARD)
 
 async def help_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await reply(update, "RÉCAP MANGA : /manga Nom, /continue Nom, /series, /video.\nSTUDIO 3D : /animation puis décris ton histoire ; le bot génère un clip vertical original d'environ 15 secondes.\n\nAutres commandes : /ia, /texte, /creer, /edit, /pdf, /qualite, /voix, /musique, /medias, /projets, /reset, /version.")
+    await reply(update, "RÉCAP MANGA : /manga Nom, /continue Nom, /series, /video.\nSTUDIO ANIMATION : /animation puis décris ton histoire ; le bot crée localement une vidéo illustrée verticale d'environ 15 secondes. C'est un motion-comic 2D, pas une vraie vidéo 3D. Aucun quota Gemini vidéo.\n\nAutres commandes : /ia, /texte, /creer, /edit, /pdf, /qualite, /voix, /musique, /medias, /projets, /reset, /version.")
 
 async def create_manga_pdf(update, context):
     s = session(update.effective_user.id)
@@ -298,11 +298,11 @@ async def animation_command(update, context):
     context.user_data["awaiting_animation_prompt"] = True
     await reply(
         update,
-        "🎞️ STUDIO ANIMATION — MODE GRATUIT\\n\\n"
-        "Décris ton histoire en quelques phrases : personnages, lieu, action et ambiance.\\n"
-        "Le serveur fabrique une courte vidéo illustrée verticale avec mouvements de caméra doux.\\n\\n"
+        "🎞️ STUDIO ANIMATION — MODE GRATUIT\n\n"
+        "Décris ton histoire en quelques phrases : personnages, lieu, action et ambiance.\n"
+        "Le serveur fabrique une courte vidéo illustrée verticale avec mouvements de caméra doux.\n\n"
         "Important : c'est un motion-comic 2D (scènes illustrées animées), pas une vraie vidéo 3D générée par IA. "
-        "Aucune clé Gemini vidéo n'est nécessaire.\\n\\n"
+        "Aucune clé Gemini vidéo n'est nécessaire.\n\n"
         "Envoie maintenant ton idée."
     )
 
@@ -324,7 +324,7 @@ async def create_animation_video(update, context, prompt):
     ACTIVE_JOBS.add(uid)
     output = s["folder"] / f"animation_locale_{int(time.time())}.mp4"
     status = await update.effective_message.reply_text(
-        "🎞️ Studio Animation : création de 4 scènes illustrées…\\n"
+        "🎞️ Studio Animation : création de 4 scènes illustrées…\n"
         "Rendu local FFmpeg, sans appel à Gemini vidéo."
     )
     try:
@@ -1127,7 +1127,7 @@ async def post_init(app):
     commands = [
         ("start", "Ouvrir le menu"), ("aide", "Afficher l’aide"),
         ("manga", "Créer ou continuer un récap manga"), ("continue", "Continuer un manga sauvegardé"),
-        ("animation", "Créer une courte animation 3D"),
+        ("animation", "Créer une courte animation illustrée"),
         ("video", "Créer automatiquement une vidéo depuis les photos"),
         ("texte", "Ajouter une narration"), ("ia", "Analyser les images"),
         ("creer", "Créer une vidéo"), ("edit", "Modifier une vidéo"),
