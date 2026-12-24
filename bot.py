@@ -620,13 +620,15 @@ async def on_video_choice(update, context):
         await ai_script(update, context, create_after=True)
 
 async def make_voice(text, output, voice):
-    """Generate narration with Gemini, then a local French espeak-ng fallback."""
+    """Gemini first, then Edge TTS, gTTS, and finally offline espeak-ng."""
     narration = (text or "").strip()
     if not narration:
         raise RuntimeError("La narration est vide : impossible de générer la voix.")
-    selected = "Kore" if voice == "female" else "Alnilam"
-    gemini_error = None
 
+    selected = "Kore" if voice == "female" else "Alnilam"
+    failures = []
+
+    # 1) Gemini TTS. Do not retry quota errors: switch immediately to a fallback.
     if GEMINI_KEY:
         payload = {
             "contents": [{"parts": [{"text": narration}]}],
@@ -645,7 +647,7 @@ async def make_voice(text, output, voice):
 
         def synthesize():
             try:
-                with urllib.request.urlopen(req, timeout=180) as response:
+                with urllib.request.urlopen(req, timeout=120) as response:
                     return json.loads(response.read().decode("utf-8"))
             except urllib.error.HTTPError as exc:
                 raw = exc.read().decode("utf-8", errors="replace")
@@ -653,27 +655,70 @@ async def make_voice(text, output, voice):
                     detail = json.loads(raw).get("error", {}).get("message", raw)
                 except Exception:
                     detail = raw
-                raise RuntimeError(f"Gemini TTS HTTP {exc.code}: {str(detail)[:450]}") from exc
+                raise RuntimeError(f"Gemini TTS HTTP {exc.code}: {str(detail)[:350]}") from exc
 
         try:
             result = await asyncio.to_thread(synthesize)
-            audio = result["candidates"][0]["content"]["parts"][0]["inlineData"]["data"]
+            parts = result["candidates"][0]["content"]["parts"]
+            audio = next(part["inlineData"]["data"] for part in parts if "inlineData" in part)
             audio_bytes = base64.b64decode(audio, validate=True)
             if len(audio_bytes) < 1000:
                 raise RuntimeError("Le fichier audio Gemini est vide ou incomplet.")
             output.write_bytes(audio_bytes)
-            print(f"[TTS] Gemini voice={selected}, WAV={output.stat().st_size} bytes", flush=True)
+            print(f"[TTS] Gemini voice={selected}, bytes={output.stat().st_size}", flush=True)
             return
         except Exception as exc:
-            gemini_error = str(exc)
-            print(f"[TTS] Gemini indisponible, bascule locale/web: {gemini_error[:250]}", flush=True)
+            failures.append("Gemini: " + str(exc)[:220])
+            print(f"[TTS] Gemini indisponible, passage au secours: {str(exc)[:220]}", flush=True)
 
-    # Repli entièrement local : aucun appel réseau ni quota externe.
-    # espeak-ng est installé dans le Dockerfile du projet.
+    async def convert_mp3(mp3_path, label):
+        proc = await asyncio.create_subprocess_exec(
+            "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+            "-i", str(mp3_path), "-ac", "1", "-ar", "24000",
+            "-c:a", "pcm_s16le", str(output),
+            stdout=asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.PIPE
+        )
+        _, err = await proc.communicate()
+        if proc.returncode != 0 or not output.exists() or output.stat().st_size < 1000:
+            raise RuntimeError(err.decode(errors="ignore")[-300:] or "Conversion audio invalide.")
+        print(f"[TTS] {label}, WAV={output.stat().st_size} bytes", flush=True)
+
+    # 2) Edge TTS: natural French voices, independent from the Gemini quota.
+    edge_path = output.with_name(output.stem + ".edge.mp3")
+    try:
+        import edge_tts
+        edge_voice = os.getenv(
+            "TTS_EDGE_VOICE",
+            "fr-FR-DeniseNeural" if voice == "female" else "fr-FR-HenriNeural"
+        )
+        await edge_tts.Communicate(narration, edge_voice, rate="+0%").save(str(edge_path))
+        await convert_mp3(edge_path, "Edge TTS " + edge_voice)
+        return
+    except Exception as exc:
+        failures.append("Edge TTS: " + str(exc)[:180])
+        print(f"[TTS] Edge TTS indisponible: {str(exc)[:180]}", flush=True)
+    finally:
+        edge_path.unlink(missing_ok=True)
+
+    # 3) gTTS: a second web fallback, also independent from Gemini.
+    gtts_path = output.with_name(output.stem + ".gtts.mp3")
+    try:
+        from gtts import gTTS
+        await asyncio.to_thread(gTTS(text=narration, lang="fr", slow=False).save, str(gtts_path))
+        await convert_mp3(gtts_path, "gTTS français")
+        return
+    except Exception as exc:
+        failures.append("gTTS: " + str(exc)[:180])
+        print(f"[TTS] gTTS indisponible: {str(exc)[:180]}", flush=True)
+    finally:
+        gtts_path.unlink(missing_ok=True)
+
+    # 4) Offline fallback: works without internet or API quota.
     try:
         if shutil.which("espeak-ng") is None:
-            raise RuntimeError("espeak-ng introuvable sur le serveur. Vérifie que le Dockerfile est utilisé.")
-        local_voice = "fr+m3" if voice != "female" else "fr+f3"
+            raise RuntimeError("espeak-ng introuvable sur le serveur.")
+        local_voice = "fr+f3" if voice == "female" else "fr+m3"
         proc = await asyncio.create_subprocess_exec(
             "espeak-ng", "-v", local_voice, "-s", "145", "-p", "38",
             "-a", "170", "-w", str(output), narration,
@@ -681,17 +726,16 @@ async def make_voice(text, output, voice):
             stderr=asyncio.subprocess.PIPE
         )
         _, err = await proc.communicate()
-        if proc.returncode:
-            raise RuntimeError(err.decode(errors="ignore")[-400:])
-        if not output.exists() or output.stat().st_size < 1000:
-            raise RuntimeError("espeak-ng n'a pas produit de fichier audio valide.")
-        print(f"[TTS] Voix locale espeak-ng={local_voice}, WAV={output.stat().st_size} bytes", flush=True)
+        if proc.returncode or not output.exists() or output.stat().st_size < 1000:
+            raise RuntimeError(err.decode(errors="ignore")[-300:] or "espeak-ng n'a pas produit de WAV valide.")
+        print(f"[TTS] Secours hors ligne espeak-ng={local_voice}, WAV={output.stat().st_size} bytes", flush=True)
         return
-    except Exception as local_error:
-        raise RuntimeError(
-            "Gemini TTS est indisponible et la voix locale espeak-ng a échoué. "
-            f"Détail : {str(local_error)[:350]}"
-        ) from local_error
+    except Exception as exc:
+        failures.append("espeak-ng: " + str(exc)[:180])
+
+    raise RuntimeError(
+        "Toutes les voix de secours ont échoué. " + " | ".join(failures)
+    )
 
 def duration(path):
     out = run("ffprobe","-v","error","-show_entries","format=duration","-of","csv=p=0",str(path))
