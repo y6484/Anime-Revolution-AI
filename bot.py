@@ -674,10 +674,41 @@ async def create_video(update, context):
         target_w, target_h = (720,1280) if s["quality"] == "720" else (1080,1920)
         engine = video_engine.VideoEngine(work, width=target_w, height=target_h, fps=24, zoom=0.12)
         media = s["photos"] + s["videos"]
+        # Contrôler tous les fichiers avant de générer les clips : un MP4 sans
+        # index moov (upload interrompu) ne doit plus faire échouer tout le rendu.
+        valid_media = []
+        rejected_media = []
+        for src in media:
+            try:
+                if src.suffix.lower() in {".mp4", ".mov", ".mkv", ".webm"}:
+                    await engine.validate_video(src)
+                else:
+                    engine.validate_image(src)
+                valid_media.append(src)
+            except Exception as media_error:
+                rejected_media.append((src, str(media_error)[:180]))
+                print(
+                    f"[MEDIA_CHECK] Média ignoré: {src} — {type(media_error).__name__}: {media_error}",
+                    flush=True
+                )
+        if rejected_media:
+            names = "\\n".join(f"• {path.name}" for path, _ in rejected_media[:8])
+            extra = f"\\n… et {len(rejected_media)-8} autre(s)" if len(rejected_media) > 8 else ""
+            await status.edit_text(
+                "⚠️ Certains fichiers sont incomplets ou illisibles et seront ignorés :\\n"
+                + names + extra + "\\n\\nRenvoyez ces fichiers si vous souhaitez les inclure. "
+                "Les originaux restent conservés sur le serveur."
+            )
+        media = valid_media
+        if not media:
+            raise RuntimeError(
+                "Aucune image ou vidéo valide à monter. Renvoyez les médias : "
+                "le fichier endommagé n'a pas été supprimé."
+            )
         voice_seconds = duration(voice)
         if voice_seconds > MAX_VIDEO_SECONDS:
             raise RuntimeError(f"narration trop longue ({voice_seconds/60:.1f} min). Limite : {MAX_VIDEO_SECONDS/60:.0f} min.")
-        per = max(0.1, voice_seconds / max(1, len(media)))
+        per = max(0.1, voice_seconds / len(media))
         for i, src in enumerate(media):
             stage = f"encodage du média {i+1}/{len(media)}"
             clip = work / f"part_{i:03d}.mp4"
