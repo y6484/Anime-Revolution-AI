@@ -111,13 +111,13 @@ async def whatsapp_control(action, user_id, phone=None):
 
 async def whatsapp_menu(update, context):
     await reply(update,
-        "📱 WHATSAPP — CONNEXION BAILEYS\\n\\n"
-        "Ce module utilise Baileys (WhatsApp Web), pas l’API WhatsApp Cloud.\\n"
-        "1. Lis les conditions : /whatsapp\\n"
-        "2. Accepte : /wa_accept\\n"
-        "3. Connecte ton propre numéro : /wa_connect 223XXXXXXXX\\n"
-        "4. Vérifie : /wa_status\\n"
-        "Déconnexion : /wa_stop\\n\\n"
+        "📱 WHATSAPP — CONNEXION BAILEYS\n\n"
+        "Ce module utilise Baileys (WhatsApp Web), pas l’API WhatsApp Cloud.\n"
+        "1. Lis les conditions : /whatsapp\n"
+        "2. Accepte : /wa_accept\n"
+        "3. Connecte ton propre numéro : /wa_connect 223XXXXXXXX\n"
+        "4. Vérifie : /wa_status\n"
+        "Déconnexion : /wa_stop\n\n"
         "⚠️ La session donne au serveur un accès technique à ton compte et à tes messages. "
         "Ne connecte que ton propre compte. Ne partage jamais le code de liaison."
     )
@@ -155,7 +155,7 @@ async def whatsapp_status(update, context):
             message = "✅ WhatsApp connecté pour le numéro " + str(result.get("phone")) + "."
         else:
             message = "⏳ Session en cours de connexion pour " + str(result.get("phone")) + ". Attends le code envoyé ici."
-        message += f"\\nComptes utilisés : {result.get('activeCount', 0)}/{result.get('maximum', 10)}."
+        message += f"\nComptes utilisés : {result.get('activeCount', 0)}/{result.get('maximum', 10)}."
         await reply(update, message)
     except Exception as exc:
         await reply(update, "❌ " + str(exc))
@@ -1169,7 +1169,9 @@ async def post_init(app):
     db_init()
     series_engine.init(DB)
     commands = [
-        ("start", "Ouvrir le menu"), ("aide", "Afficher l’aide"),\n        ("whatsapp", "Connexion WhatsApp avec Baileys"), ("wa_accept", "Accepter les conditions WhatsApp"),\n        ("wa_connect", "Connecter mon numéro WhatsApp"), ("wa_status", "État WhatsApp"), ("wa_stop", "Déconnecter WhatsApp"),
+        ("start", "Ouvrir le menu"), ("aide", "Afficher l’aide"),
+        ("whatsapp", "Connexion WhatsApp avec Baileys"), ("wa_accept", "Accepter les conditions WhatsApp"),
+        ("wa_connect", "Connecter mon numéro WhatsApp"), ("wa_status", "État WhatsApp"), ("wa_stop", "Déconnecter WhatsApp"),
         ("manga", "Créer ou continuer un récap manga"), ("continue", "Continuer un manga sauvegardé"),
         ("video", "Créer automatiquement une vidéo depuis les photos"),
         ("texte", "Ajouter une narration"), ("ia", "Analyser les images"),
@@ -1205,7 +1207,12 @@ def main():
         .post_init(post_init).build()
     )
     app.add_handler(CommandHandler("start", start))
-    app.add_handler(CommandHandler("aide", help_cmd))\n    app.add_handler(CommandHandler("whatsapp", whatsapp_start))\n    app.add_handler(CommandHandler("wa_accept", whatsapp_accept))\n    app.add_handler(CommandHandler("wa_connect", whatsapp_connect))\n    app.add_handler(CommandHandler("wa_status", whatsapp_status))\n    app.add_handler(CommandHandler("wa_stop", whatsapp_stop))
+    app.add_handler(CommandHandler("aide", help_cmd))
+    app.add_handler(CommandHandler("whatsapp", whatsapp_start))
+    app.add_handler(CommandHandler("wa_accept", whatsapp_accept))
+    app.add_handler(CommandHandler("wa_connect", whatsapp_connect))
+    app.add_handler(CommandHandler("wa_status", whatsapp_status))
+    app.add_handler(CommandHandler("wa_stop", whatsapp_stop))
     app.add_handler(CommandHandler("manga", manga_command))
     app.add_handler(CommandHandler("continue", continue_command))
     app.add_handler(CommandHandler("series", series_list_command))
