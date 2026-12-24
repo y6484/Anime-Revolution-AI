@@ -9,8 +9,6 @@ import subprocess
 import signal
 import tempfile
 import time
-import tarfile
-import platform
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -36,218 +34,6 @@ VOICE_MALE = os.getenv("TTS_VOICE_MALE", "fr-FR-HenriNeural")
 VOICE_FEMALE = os.getenv("TTS_VOICE_FEMALE", "fr-FR-DeniseNeural")
 DATA.mkdir(parents=True, exist_ok=True)
 
-WHATSAPP_PROCESS = None
-WHATSAPP_CONTROL_SECRET = None
-WHATSAPP_CONTROL_PORT = int(os.getenv("WHATSAPP_CONTROL_PORT", "8765"))
-WHATSAPP_START_ERROR = None
-
-def ensure_node_runtime():
-    """Use system Node.js when available; otherwise install a private copy in DATA."""
-    node, npm = shutil.which("node"), shutil.which("npm")
-    if node and npm:
-        try:
-            version = subprocess.check_output([node, "--version"], text=True, timeout=10).strip()
-            major = int(version.lstrip("v").split(".")[0])
-            if major >= 20:
-                return node, npm
-            print(f"[WhatsApp] Node.js {version} trop ancien ; installation privée de Node.js 22.")
-        except Exception:
-            print("[WhatsApp] Version Node.js système illisible ; installation privée.")
-    machine = platform.machine().lower()
-    arch = {"x86_64":"x64", "amd64":"x64", "aarch64":"arm64", "arm64":"arm64"}.get(machine)
-    if not arch:
-        raise RuntimeError(f"Architecture non prise en charge pour Node.js : {machine}")
-    version = "v22.16.0"
-    folder = DATA / "node-runtime" / f"node-{version}-linux-{arch}"
-    node = folder / "bin" / "node"
-    npm = folder / "bin" / "npm"
-    if not node.is_file() or not npm.is_file():
-        root = DATA / "node-runtime"
-        root.mkdir(parents=True, exist_ok=True)
-        url = f"https://nodejs.org/dist/{version}/node-{version}-linux-{arch}.tar.xz"
-        archive = root / f"node-{version}-linux-{arch}.tar.xz"
-        print(f"[WhatsApp] Node.js absent : téléchargement privé de {version} ({arch})…")
-        request = urllib.request.Request(url, headers={"User-Agent":"Anime-Revolution-AI/1.0"})
-        with urllib.request.urlopen(request, timeout=90) as response, open(archive, "wb") as output:
-            shutil.copyfileobj(response, output)
-        with tarfile.open(archive, "r:xz") as bundle:
-            bundle.extractall(root, filter="data")
-        archive.unlink(missing_ok=True)
-    version_text = subprocess.check_output([str(node), "--version"], text=True, timeout=10).strip()
-    if int(version_text.lstrip("v").split(".")[0]) < 20:
-        raise RuntimeError(f"Node.js 20+ requis, version obtenue : {version_text}")
-    os.environ["PATH"] = str(node.parent) + os.pathsep + os.environ.get("PATH", "")
-    print(f"[WhatsApp] Node.js privé prêt : {version_text}")
-    return str(node), str(npm)
-
-
-def start_whatsapp_service():
-    """Run Baileys locally; the existing Python Telegram bot remains the only poller."""
-    global WHATSAPP_PROCESS, WHATSAPP_CONTROL_SECRET, WHATSAPP_START_ERROR
-    WHATSAPP_START_ERROR = None
-    try:
-        node, npm = ensure_node_runtime()
-    except Exception as exc:
-        WHATSAPP_START_ERROR = f"Node.js indisponible : {type(exc).__name__}: {exc}"
-        print(f"[WhatsApp] {WHATSAPP_START_ERROR}", flush=True)
-        return
-    app_dir = Path(__file__).resolve().parent / "whatsapp"
-    required = ("telegram.js", "commands.js", "send.js", "package.json")
-    if not all((app_dir / name).is_file() for name in required):
-        WHATSAPP_START_ERROR = "Fichiers du module incomplets dans le dossier whatsapp/."
-        print(f"[WhatsApp] {WHATSAPP_START_ERROR}", flush=True)
-        return
-    if not (app_dir / "node_modules" / "@whiskeysockets" / "baileys").exists():
-        print("[WhatsApp] Installation initiale des dépendances Baileys…")
-        try:
-            install_env = os.environ.copy()
-            install_env["PATH"] = str(Path(node).parent) + os.pathsep + install_env.get("PATH", "")
-            install_env["NODE_OPTIONS"] = "--max-old-space-size=512"
-            subprocess.run([npm, "install", "--omit=dev", "--no-audit", "--no-fund", "--prefer-online"],
-                           cwd=str(app_dir), env=install_env, check=True, timeout=600)
-        except Exception as exc:
-            WHATSAPP_START_ERROR = f"Installation Baileys impossible : {type(exc).__name__}: {exc}"
-            print(f"[WhatsApp] {WHATSAPP_START_ERROR}", flush=True)
-            return
-    check = subprocess.run([node, "-e", "require.resolve('@whiskeysockets/baileys');require.resolve('pino')"],
-                           cwd=str(app_dir), capture_output=True, text=True, timeout=20)
-    if check.returncode:
-        WHATSAPP_START_ERROR = "Dépendances Node.js absentes ou incomplètes : " + (check.stderr or check.stdout)[-500:]
-        print(f"[WhatsApp] {WHATSAPP_START_ERROR}", flush=True)
-        return
-    sessions_dir = DATA / "whatsapp" / "sessions"
-    sessions_dir.mkdir(parents=True, exist_ok=True)
-    WHATSAPP_CONTROL_SECRET = os.urandom(32).hex()
-    env = os.environ.copy()
-    env["TELEGRAM_BOT_TOKEN"] = TOKEN
-    env["WHATSAPP_CONTROL_SECRET"] = WHATSAPP_CONTROL_SECRET
-    env["WHATSAPP_CONTROL_PORT"] = str(WHATSAPP_CONTROL_PORT)
-    env["WHATSAPP_MAX_USERS"] = str(min(3, max(1, int(env.get("WHATSAPP_MAX_USERS", "3")))))
-    env["WHATSAPP_SESSIONS_DIR"] = str(sessions_dir)
-    try:
-        WHATSAPP_PROCESS = subprocess.Popen([node, "telegram.js"], cwd=str(app_dir), env=env)
-        ready = False
-        for _ in range(20):
-            if WHATSAPP_PROCESS.poll() is not None:
-                break
-            try:
-                req = urllib.request.Request(f"http://127.0.0.1:{WHATSAPP_CONTROL_PORT}/health")
-                with urllib.request.urlopen(req, timeout=1) as response:
-                    ready = response.status == 200
-                if ready:
-                    break
-            except Exception:
-                time.sleep(0.5)
-        if not ready:
-            code = WHATSAPP_PROCESS.poll()
-            WHATSAPP_START_ERROR = f"Le service Baileys ne répond pas après son lancement (code processus : {code}). Consulte les lignes [WhatsApp] juste au-dessus."
-            print(f"[WhatsApp] {WHATSAPP_START_ERROR}", flush=True)
-            if WHATSAPP_PROCESS.poll() is None:
-                WHATSAPP_PROCESS.terminate()
-            WHATSAPP_PROCESS = None
-            WHATSAPP_CONTROL_SECRET = None
-            return
-        print(f"[WhatsApp] Baileys prêt (max {env['WHATSAPP_MAX_USERS']} comptes, contrôle via le bot principal).", flush=True)
-    except Exception as exc:
-        WHATSAPP_START_ERROR = f"Démarrage impossible : {type(exc).__name__}: {exc}"
-        WHATSAPP_PROCESS = None
-        WHATSAPP_CONTROL_SECRET = None
-        print(f"[WhatsApp] {WHATSAPP_START_ERROR}", flush=True)
-
-def stop_whatsapp_service():
-    global WHATSAPP_PROCESS
-    proc = WHATSAPP_PROCESS
-    WHATSAPP_PROCESS = None
-    if proc and proc.poll() is None:
-        try:
-            proc.terminate()
-            proc.wait(timeout=10)
-        except Exception:
-            try: proc.kill()
-            except Exception: pass
-
-async def whatsapp_control(action, user_id, phone=None):
-    if not WHATSAPP_PROCESS or WHATSAPP_PROCESS.poll() is not None or not WHATSAPP_CONTROL_SECRET:
-        detail = WHATSAPP_START_ERROR or "Le processus Baileys s'est arrêté. Consulte les dernières lignes [WhatsApp] de la console."
-        raise RuntimeError("Le service Baileys n'est pas prêt. " + detail)
-    payload = {"userId": str(user_id)}
-    if phone:
-        payload["phone"] = phone
-    url = f"http://127.0.0.1:{WHATSAPP_CONTROL_PORT}/{action}"
-    request = urllib.request.Request(
-        url, data=json.dumps(payload).encode("utf-8"),
-        headers={"Content-Type":"application/json", "X-WA-Secret":WHATSAPP_CONTROL_SECRET},
-        method="POST"
-    )
-    def call():
-        try:
-            with urllib.request.urlopen(request, timeout=45) as response:
-                return json.loads(response.read().decode("utf-8"))
-        except urllib.error.HTTPError as exc:
-            detail = exc.read().decode("utf-8", errors="replace")
-            try: detail = json.loads(detail).get("error", detail)
-            except Exception: pass
-            raise RuntimeError(str(detail)) from exc
-    return await asyncio.to_thread(call)
-
-async def whatsapp_menu(update, context):
-    await reply(update,
-        "📱 WHATSAPP — CONNEXION BAILEYS\n\n"
-        "Ce module utilise Baileys (WhatsApp Web), pas l’API WhatsApp Cloud.\n"
-        "1. Lis les conditions : /whatsapp\n"
-        "2. Accepte : /wa_accept\n"
-        "3. Connecte ton propre numéro : /wa_connect 223XXXXXXXX\n"
-        "4. Vérifie : /wa_status\n"
-        "Déconnexion : /wa_stop\n\n"
-        "⚠️ La session donne au serveur un accès technique à ton compte et à tes messages. "
-        "Ne connecte que ton propre compte. Ne partage jamais le code de liaison."
-    )
-
-async def whatsapp_start(update, context):
-    await whatsapp_menu(update, context)
-
-async def whatsapp_accept(update, context):
-    context.user_data["whatsapp_consent"] = True
-    await reply(update, "Accord enregistré pour cette session Telegram. Tu peux maintenant utiliser /wa_connect 223XXXXXXXX.")
-
-async def whatsapp_connect(update, context):
-    if update.effective_chat.type != "private":
-        await reply(update, "Pour protéger ton code de liaison, utilise cette commande en message privé avec le bot.")
-        return
-    if not context.user_data.get("whatsapp_consent"):
-        await reply(update, "Lis d’abord /whatsapp puis confirme avec /wa_accept.")
-        return
-    phone = "".join(context.args).replace("+", "").replace(" ", "").replace("-", "")
-    if not phone.isdigit() or not 8 <= len(phone) <= 15:
-        await reply(update, "Format international attendu : /wa_connect 223XXXXXXXX")
-        return
-    try:
-        result = await whatsapp_control("connect", update.effective_user.id, phone)
-        await reply(update, "⏳ " + result.get("message", "Connexion Baileys lancée."))
-    except Exception as exc:
-        await reply(update, "❌ Connexion impossible : " + str(exc))
-
-async def whatsapp_status(update, context):
-    try:
-        result = await whatsapp_control("status", update.effective_user.id)
-        if not result.get("active"):
-            message = "Aucune session WhatsApp active. Utilise /whatsapp puis /wa_connect."
-        elif result.get("connected"):
-            message = "✅ WhatsApp connecté pour le numéro " + str(result.get("phone")) + "."
-        else:
-            message = "⏳ Session en cours de connexion pour " + str(result.get("phone")) + ". Attends le code envoyé ici."
-        message += f"\nComptes utilisés : {result.get('activeCount', 0)}/{result.get('maximum', 3)}."
-        await reply(update, message)
-    except Exception as exc:
-        await reply(update, "❌ " + str(exc))
-
-async def whatsapp_stop(update, context):
-    try:
-        result = await whatsapp_control("stop", update.effective_user.id)
-        await reply(update, "✅ " + result.get("message", "Session WhatsApp déconnectée."))
-    except Exception as exc:
-        await reply(update, "❌ " + str(exc))
-
 (DB := DATA / "projects.sqlite3").touch(exist_ok=True)
 SESSIONS = {}
 ACTIVE_JOBS = set()
@@ -255,7 +41,7 @@ PHOTO_ANALYSIS_TASKS = {}
 AUTO_ANALYSIS_DELAY = float(os.getenv("AUTO_ANALYSIS_DELAY", "5"))
 
 KEYBOARD = InlineKeyboardMarkup([
-    [InlineKeyboardButton("🌐 DASHBOARD", callback_data="dash_home"), InlineKeyboardButton("📱 WHATSAPP", callback_data="dash_whatsapp")],
+    [InlineKeyboardButton("🌐 DASHBOARD", callback_data="dash_home")],
     [InlineKeyboardButton("🧊 OVERVIEW", callback_data="dash_overview"), InlineKeyboardButton("💎 VIP CLUB", callback_data="dash_vip")],
     [InlineKeyboardButton("🎁 DAILY REWARD", callback_data="dash_reward"), InlineKeyboardButton("🎮 GAMES", callback_data="dash_games")],
     [InlineKeyboardButton("🚀 CREATE PANEL", callback_data="dash_create"), InlineKeyboardButton("📦 MY PROJECTS", callback_data="dash_projects")],
@@ -326,7 +112,7 @@ async def reply(update, text):
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.effective_message.reply_text(
-        "🎬 ANIME RÉVOLUTION AI\n\n📱 WhatsApp Baileys : /whatsapp pour connecter ton compte.\n\nV5 : écris « Crée un récap de Black Clover » pour générer un récit et 4 illustrations originales. Écris « Continue Black Clover » pour reprendre sa progression. Utilise /series pour voir tes mangas sauvegardés. Tu peux aussi envoyer jusqu’à 30 photos puis utiliser /video.",
+        "🎬 ANIME RÉVOLUTION AI\n\nV5 : écris « Crée un récap de Black Clover » pour générer un récit et 4 illustrations originales. Écris « Continue Black Clover » pour reprendre sa progression. Utilise /series pour voir tes mangas sauvegardés. Tu peux aussi envoyer jusqu’à 30 photos puis utiliser /video.",
         reply_markup=KEYBOARD
     )
 
@@ -334,7 +120,7 @@ async def dashboard(update, context):
     await update.effective_message.reply_text("🌐 ANIME RÉVOLUTION AI — DASHBOARD\nChoisis une fonctionnalité :", reply_markup=KEYBOARD)
 
 async def help_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await reply(update, "V5 : « Crée un récap de Black Clover », puis « Continue Black Clover ». Chaque manga possède sa propre progression. /series affiche ta bibliothèque.\n\nAutres commandes : /manga Nom, /continue Nom, /series, /video, /ia, /texte, /creer, /edit, /pdf, /qualite, /voix, /musique, /medias, /projets, /reset, /version. Les illustrations générées sont originales.\n\nWhatsApp Baileys : /whatsapp, /wa_accept, /wa_connect, /wa_status, /wa_stop.")
+    await reply(update, "V5 : « Crée un récap de Black Clover », puis « Continue Black Clover ». Chaque manga possède sa propre progression. /series affiche ta bibliothèque.\n\nAutres commandes : /manga Nom, /continue Nom, /series, /video, /ia, /texte, /creer, /edit, /pdf, /qualite, /voix, /musique, /medias, /projets, /reset, /version. Les illustrations générées sont originales.")
 
 async def create_manga_pdf(update, context):
     s = session(update.effective_user.id)
@@ -765,7 +551,7 @@ async def dashboard_action(update, context):
         "dash_media": media_count, "dash_edit": edit_menu,
         "dash_pdf": create_manga_pdf, "dash_quality": quality_menu,
         "dash_projects": projects, "dash_reset": reset,
-        "dash_version": version, "dash_help": help_cmd, "dash_whatsapp": whatsapp_menu
+        "dash_version": version, "dash_help": help_cmd
     }
     fn = routes.get(action)
     if fn:
@@ -1251,8 +1037,6 @@ async def post_init(app):
     series_engine.init(DB)
     commands = [
         ("start", "Ouvrir le menu"), ("aide", "Afficher l’aide"),
-        ("whatsapp", "Connexion WhatsApp avec Baileys"), ("wa_accept", "Accepter les conditions WhatsApp"),
-        ("wa_connect", "Connecter mon numéro WhatsApp"), ("wa_status", "État WhatsApp"), ("wa_stop", "Déconnecter WhatsApp"),
         ("manga", "Créer ou continuer un récap manga"), ("continue", "Continuer un manga sauvegardé"),
         ("video", "Créer automatiquement une vidéo depuis les photos"),
         ("texte", "Ajouter une narration"), ("ia", "Analyser les images"),
@@ -1271,7 +1055,6 @@ def main():
     for binary in ("ffmpeg","ffprobe"):
         if shutil.which(binary) is None:
             raise SystemExit(f"{binary} introuvable : installe FFmpeg sur l'hébergement.")
-    start_whatsapp_service()
     # Les délais par défaut de Telegram sont trop courts pour téléverser une vidéo.
     # On garde un délai normal pour le polling et un délai long pour les médias.
     telegram_request = HTTPXRequest(
@@ -1289,11 +1072,6 @@ def main():
     )
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler("aide", help_cmd))
-    app.add_handler(CommandHandler("whatsapp", whatsapp_start))
-    app.add_handler(CommandHandler("wa_accept", whatsapp_accept))
-    app.add_handler(CommandHandler("wa_connect", whatsapp_connect))
-    app.add_handler(CommandHandler("wa_status", whatsapp_status))
-    app.add_handler(CommandHandler("wa_stop", whatsapp_stop))
     app.add_handler(CommandHandler("manga", manga_command))
     app.add_handler(CommandHandler("continue", continue_command))
     app.add_handler(CommandHandler("series", series_list_command))
@@ -1325,7 +1103,6 @@ def main():
     try:
         app.run_polling(drop_pending_updates=True)
     finally:
-        stop_whatsapp_service()
         if not loop.is_closed():
             loop.close()
 
