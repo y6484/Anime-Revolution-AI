@@ -238,7 +238,7 @@ async def series_request(update, context, request_text, force_continue=False):
     next_part = (previous["part"] + 1) if previous else 1
     checkpoint = previous["checkpoint"] if previous else ""
     status = await update.effective_message.reply_text(
-        f"🎬 ANIME RÉVOLUTION V5\n{title} — partie {next_part}\\nPréparation du récit…"
+        f"🎬 ANIME RÉVOLUTION V5\n{title} — partie {next_part}\nPréparation du récit…"
     )
     old_photos, old_script = list(s["photos"]), s["script"]
     try:
@@ -518,7 +518,7 @@ async def dashboard_action(update, context):
     action = query.data
     if action == "dash_home":
         await query.message.edit_text(
-            "🌐 ANIME RÉVOLUTION AI — DASHBOARD\\nChoisis une fonctionnalité :",
+            "🌐 ANIME RÉVOLUTION AI — DASHBOARD\nChoisis une fonctionnalité :",
             reply_markup=KEYBOARD
         )
         return
@@ -689,11 +689,11 @@ async def create_video(update, context):
                     flush=True
                 )
         if rejected_media:
-            names = "\\n".join(f"• {path.name}" for path, _ in rejected_media[:8])
-            extra = f"\\n… et {len(rejected_media)-8} autre(s)" if len(rejected_media) > 8 else ""
+            names = "\n".join(f"• {path.name}" for path, _ in rejected_media[:8])
+            extra = f"\n… et {len(rejected_media)-8} autre(s)" if len(rejected_media) > 8 else ""
             await status.edit_text(
-                "⚠️ Certains fichiers sont incomplets ou illisibles et seront ignorés :\\n"
-                + names + extra + "\\n\\nRenvoyez ces fichiers si vous souhaitez les inclure. "
+                "⚠️ Certains fichiers sont incomplets ou illisibles et seront ignorés :\n"
+                + names + extra + "\n\nRenvoyez ces fichiers si vous souhaitez les inclure. "
                 "Les originaux restent conservés sur le serveur."
             )
         media = valid_media
@@ -825,7 +825,7 @@ async def create_video(update, context):
         if rejected_media:
             skipped = ", ".join(path.name for path, _ in rejected_media[:5])
             await status.edit_text(
-                f"✅ Vidéo terminée et envoyée !\\n⚠️ Médias ignorés : {skipped}. "
+                f"✅ Vidéo terminée et envoyée !\n⚠️ Médias ignorés : {skipped}. "
                 "Renvoyez-les si vous souhaitez les inclure."
             )
         else:
