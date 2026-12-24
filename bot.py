@@ -19,6 +19,7 @@ from telegram.request import HTTPXRequest
 import supabase_backend as cloud
 import series_engine
 import video_engine
+import animation_engine
 
 TOKEN = os.getenv("TELEGRAM_BOT_TOKEN")
 GEMINI_KEY = os.getenv("GEMINI_API_KEY")
@@ -50,6 +51,7 @@ KEYBOARD = InlineKeyboardMarkup([
     [InlineKeyboardButton("🤖 ANALYSE IA", callback_data="dash_ai"), InlineKeyboardButton("✍️ NARRATION", callback_data="dash_script")],
     [InlineKeyboardButton("🎙️ VOIX", callback_data="dash_voice"), InlineKeyboardButton("🎵 MUSIQUE", callback_data="dash_music")],
     [InlineKeyboardButton("📸 MES MÉDIAS", callback_data="dash_media"), InlineKeyboardButton("🎬 CRÉER VIDÉO", callback_data="dash_video")],
+    [InlineKeyboardButton("🎥 STUDIO ANIMATION 3D", callback_data="dash_animation")],
     [InlineKeyboardButton("✂️ ÉDITER VIDÉO", callback_data="dash_edit"), InlineKeyboardButton("📖 MANGA PDF", callback_data="dash_pdf")],
     [InlineKeyboardButton("⚙️ QUALITÉ", callback_data="dash_quality"), InlineKeyboardButton("❓ AIDE", callback_data="dash_help")],
     [InlineKeyboardButton("♻️ RÉINITIALISER", callback_data="dash_reset"), InlineKeyboardButton("🔄 VERSION", callback_data="dash_version")]
@@ -112,7 +114,7 @@ async def reply(update, text):
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.effective_message.reply_text(
-        "🎬 ANIME RÉVOLUTION AI\n\nV5 : écris « Crée un récap de Black Clover » pour générer un récit et 4 illustrations originales. Écris « Continue Black Clover » pour reprendre sa progression. Utilise /series pour voir tes mangas sauvegardés. Tu peux aussi envoyer jusqu’à 30 photos puis utiliser /video.",
+        "🎬 ANIME RÉVOLUTION AI\\n\\nV5 + STUDIO 3D : écris « Crée un récap de Black Clover » pour le récap manga, ou utilise /animation pour créer un court-métrage 3D original. /series affiche tes mangas sauvegardés. Tu peux aussi envoyer des photos puis utiliser /video.",
         reply_markup=KEYBOARD
     )
 
@@ -120,7 +122,7 @@ async def dashboard(update, context):
     await update.effective_message.reply_text("🌐 ANIME RÉVOLUTION AI — DASHBOARD\nChoisis une fonctionnalité :", reply_markup=KEYBOARD)
 
 async def help_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await reply(update, "V5 : « Crée un récap de Black Clover », puis « Continue Black Clover ». Chaque manga possède sa propre progression. /series affiche ta bibliothèque.\n\nAutres commandes : /manga Nom, /continue Nom, /series, /video, /ia, /texte, /creer, /edit, /pdf, /qualite, /voix, /musique, /medias, /projets, /reset, /version. Les illustrations générées sont originales.")
+    await reply(update, "RÉCAP MANGA : /manga Nom, /continue Nom, /series, /video.\\nSTUDIO 3D : /animation puis décris ton histoire ; le bot génère un clip vertical original d'environ 15 secondes.\\n\\nAutres commandes : /ia, /texte, /creer, /edit, /pdf, /qualite, /voix, /musique, /medias, /projets, /reset, /version.")
 
 async def create_manga_pdf(update, context):
     s = session(update.effective_user.id)
@@ -286,8 +288,97 @@ async def manga_command(update, context):
 async def continue_command(update, context):
     await series_request(update, context, " ".join(context.args).strip(), True)
 
+
+async def animation_command(update, context):
+    """Ask for a story prompt or create a clip directly from /animation text."""
+    prompt = " ".join(context.args).strip()
+    if prompt:
+        await create_animation_video(update, context, prompt)
+        return
+    context.user_data["awaiting_animation_prompt"] = True
+    await reply(
+        update,
+        "🎥 STUDIO ANIMATION 3D\\n\\n"
+        "Décris ton histoire en quelques phrases : personnages originaux, lieu, "
+        "action et ambiance.\\n\\n"
+        "Je vais demander un clip 3D vertical d'environ 15 secondes. "
+        "Exemple : « Un nouvel élève arrive dans une classe, les autres se retournent "
+        "et le professeur lui souhaite la bienvenue. »\\n\\n"
+        "Envoie maintenant ton idée."
+    )
+
+
+async def create_animation_video(update, context, prompt):
+    if not GEMINI_KEY:
+        await reply(update, "❌ GEMINI_API_KEY est absente. Le Studio 3D ne peut pas appeler le service vidéo.")
+        return
+    prompt = (prompt or "").strip()
+    if not prompt:
+        await reply(update, "Décris l'histoire à animer.")
+        return
+    if len(prompt) > 5000:
+        await reply(update, "Ton idée est trop longue. Résume-la en moins de 5 000 caractères.")
+        return
+    if ACTIVE_JOBS:
+        await reply(update, "⏳ Une création est déjà en cours sur le serveur. Attends sa fin.")
+        return
+
+    uid = update.effective_user.id
+    s = session(uid)
+    ACTIVE_JOBS.add(uid)
+    output = s["folder"] / f"animation_3d_{int(time.time())}.mp4"
+    status = await update.effective_message.reply_text(
+        "🎥 Studio 3D : préparation de ton histoire…\\n"
+        "Le rendu vidéo peut prendre plusieurs minutes."
+    )
+    try:
+        await asyncio.to_thread(animation_engine.generate_video, GEMINI_KEY, prompt, output)
+        if not output.is_file() or output.stat().st_size < 100_000:
+            raise RuntimeError("Le service n'a pas créé un fichier MP4 valide.")
+
+        send_path = output
+        if output.stat().st_size > 48 * 1024 * 1024:
+            compressed = output.with_name(output.stem + "_telegram.mp4")
+            await asyncio.to_thread(
+                run, "ffmpeg", "-y", "-i", str(output),
+                "-vf", "scale=720:1280:force_original_aspect_ratio=decrease,pad=720:1280:(ow-iw)/2:(oh-ih)/2",
+                "-c:v", "libx264", "-preset", "ultrafast", "-crf", "30",
+                "-c:a", "aac", "-b:a", "96k", "-movflags", "+faststart", str(compressed)
+            )
+            if compressed.is_file() and compressed.stat().st_size < 49 * 1024 * 1024:
+                send_path = compressed
+
+        await mirror_to_supabase(uid, output, "output")
+        with sqlite3.connect(DB) as con:
+            con.execute(
+                "INSERT INTO projects(user_id,title,output_path,status) VALUES(?,?,?,?)",
+                (uid, "Animation 3D", str(output), "animation_done")
+            )
+        if send_path.stat().st_size >= 49 * 1024 * 1024:
+            await status.edit_text(
+                "✅ Le clip 3D est créé et conservé sur le serveur, mais il dépasse la limite d'envoi Telegram."
+            )
+            return
+        await status.edit_text("✅ Animation 3D terminée ! Envoi sur Telegram…")
+        with send_path.open("rb") as video_file:
+            await update.effective_message.reply_video(
+                video_file, supports_streaming=True,
+                caption="🎥 Anime Révolution AI — Studio Animation 3D",
+                read_timeout=300, write_timeout=1800, connect_timeout=60, pool_timeout=90
+            )
+        await status.edit_text("✅ Ton animation 3D est prête !")
+    except Exception as exc:
+        await status.edit_text("❌ Studio 3D : " + str(exc)[:650])
+    finally:
+        ACTIVE_JOBS.discard(uid)
+
+
 async def receive_text(update, context):
     text = (update.message.text or "").strip()
+    if context.user_data.get("awaiting_animation_prompt"):
+        context.user_data["awaiting_animation_prompt"] = False
+        await create_animation_video(update, context, text)
+        return
     if context.user_data.get("awaiting_pdf_title"):
         context.user_data["awaiting_pdf_title"] = False
         await build_manga_pdf(update, context, text)
@@ -318,6 +409,7 @@ async def receive_text(update, context):
         "🎙️ VOIX": voice_menu, "🎵 MUSIQUE": music_menu,
         "📸 MES MÉDIAS": media_count, "🎬 CRÉER VIDÉO": video_command,
         "📖 CRÉER MANGA PDF": create_manga_pdf,
+        "🎥 STUDIO ANIMATION 3D": animation_command,
         "✂️ ÉDITER VIDÉO": edit_menu, "⚙️ QUALITÉ": quality_menu,
         "✨ Luminosité +": select_edit_action, "🎨 Contraste +": select_edit_action,
         "🌈 Saturation +": select_edit_action, "🐢 Ralentir": select_edit_action,
@@ -551,6 +643,7 @@ async def dashboard_action(update, context):
         "dash_media": media_count, "dash_edit": edit_menu,
         "dash_pdf": create_manga_pdf, "dash_quality": quality_menu,
         "dash_projects": projects, "dash_reset": reset,
+        "dash_animation": animation_command,
         "dash_version": version, "dash_help": help_cmd
     }
     fn = routes.get(action)
@@ -1030,7 +1123,7 @@ async def reset(update, context):
     await reply(update, "♻️ Session réinitialisée. Les exports enregistrés ne sont pas supprimés.")
 
 async def version(update, context):
-    await reply(update, "Anime Révolution AI V5.0.0\nRécaps multi-mangas, illustrations Gemini originales, mémoire de progression indépendante, narration française, voix, sous-titres, zoom fluide et recadrage automatique.")
+    await reply(update, "Anime Révolution AI V5.1.0\\nRécaps multi-mangas conservés + Studio Animation 3D Gemini Omni (clips verticaux originaux).")
 
 async def post_init(app):
     db_init()
@@ -1038,6 +1131,7 @@ async def post_init(app):
     commands = [
         ("start", "Ouvrir le menu"), ("aide", "Afficher l’aide"),
         ("manga", "Créer ou continuer un récap manga"), ("continue", "Continuer un manga sauvegardé"),
+        ("animation", "Créer une courte animation 3D"),
         ("video", "Créer automatiquement une vidéo depuis les photos"),
         ("texte", "Ajouter une narration"), ("ia", "Analyser les images"),
         ("creer", "Créer une vidéo"), ("edit", "Modifier une vidéo"),
@@ -1074,6 +1168,7 @@ def main():
     app.add_handler(CommandHandler("aide", help_cmd))
     app.add_handler(CommandHandler("manga", manga_command))
     app.add_handler(CommandHandler("continue", continue_command))
+    app.add_handler(CommandHandler("animation", animation_command))
     app.add_handler(CommandHandler("series", series_list_command))
     app.add_handler(CommandHandler("video", video_command))
     app.add_handler(CommandHandler("texte", set_script))
