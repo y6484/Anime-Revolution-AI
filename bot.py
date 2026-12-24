@@ -1169,9 +1169,12 @@ async def version(update, context):
 async def post_init(app):
     db_init()
     series_engine.init(DB)
+    from catalogue import service as catalogue
+    catalogue.init(DB)
     commands = [
         ("start", "Ouvrir le menu"), ("aide", "Afficher l’aide"),
         ("manga", "Créer ou continuer un récap manga"), ("continue", "Continuer un manga sauvegardé"),
+        ("catalogue", "Rechercher un manga ou manhwa"), ("ajouter", "Ajouter un résultat aux favoris"), ("favoris", "Voir les titres favoris"),
         ("animation", "Créer une courte animation illustrée"),
         ("video", "Créer automatiquement une vidéo depuis les photos"),
         ("texte", "Ajouter une narration"), ("ia", "Analyser les images"),
