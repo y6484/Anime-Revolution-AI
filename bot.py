@@ -735,7 +735,7 @@ async def create_video(update, context):
         stage = "envoi de la vidéo sur Telegram"
         size_mb = final.stat().st_size / (1024 * 1024)
         print(f"[TELEGRAM_UPLOAD] Début envoi: {final.name}, {size_mb:.2f} Mo", flush=True)
-        await status.edit_text(f"📤 Vidéo créée ({size_mb:.1f} Mo). Envoi sur Telegram…")
+        # Envoi direct : ne pas afficher de message intermédiaire « vidéo créée ».
         try:
             # L'envoi d'un MP4 de 30–49 Mo peut être lent sur un hébergement mutualisé.
             # Ne pas envelopper l'upload dans asyncio.wait_for : l'annulation peut
