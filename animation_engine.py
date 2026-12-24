@@ -192,7 +192,7 @@ def generate_video(story_prompt: str, output_path: Path) -> Path:
     with concat_file.open("w", encoding="utf-8") as handle:
         for segment in segments:
             safe_path = str(segment.resolve()).replace("'", "'\\''")
-            handle.write(f"file '{safe_path}'\\n")
+            handle.write(f"file '{safe_path}'\n")
 
     concat_command = [
         ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
