@@ -34,17 +34,15 @@ VOICE_FEMALE = os.getenv("TTS_VOICE_FEMALE", "fr-FR-DeniseNeural")
 DATA.mkdir(parents=True, exist_ok=True)
 
 WHATSAPP_PROCESS = None
+WHATSAPP_CONTROL_SECRET = None
+WHATSAPP_CONTROL_PORT = int(os.getenv("WHATSAPP_CONTROL_PORT", "8765"))
 
 def start_whatsapp_service():
-    """Start the WhatsApp manager separately; never reuse the main Telegram token."""
-    global WHATSAPP_PROCESS
-    manager_token = os.getenv("WHATSAPP_TG_TOKEN") or os.getenv("TG_TOKEN")
-    if not manager_token:
-        print("[WhatsApp] Désactivé : configure WHATSAPP_TG_TOKEN avec un deuxième token Telegram.")
-        return
+    """Run Baileys locally; the existing Python Telegram bot remains the only poller."""
+    global WHATSAPP_PROCESS, WHATSAPP_CONTROL_SECRET
     node, npm = shutil.which("node"), shutil.which("npm")
     if not node or not npm:
-        print("[WhatsApp] Node.js 20+ et npm introuvables. Le bot Telegram continue seul.")
+        print("[WhatsApp] Désactivé : Node.js 20+ et npm sont requis.")
         return
     app_dir = Path(__file__).resolve().parent / "whatsapp"
     required = ("telegram.js", "commands.js", "send.js", "package.json")
@@ -52,7 +50,7 @@ def start_whatsapp_service():
         print("[WhatsApp] Fichiers du module incomplets ; module non démarré.")
         return
     if not (app_dir / "node_modules" / "@whiskeysockets" / "baileys").exists():
-        print("[WhatsApp] Installation initiale des dépendances npm…")
+        print("[WhatsApp] Installation initiale des dépendances Baileys…")
         try:
             subprocess.run([npm, "install", "--omit=dev", "--no-audit", "--no-fund"],
                            cwd=str(app_dir), check=True, timeout=300)
@@ -61,15 +59,19 @@ def start_whatsapp_service():
             return
     sessions_dir = DATA / "whatsapp" / "sessions"
     sessions_dir.mkdir(parents=True, exist_ok=True)
+    WHATSAPP_CONTROL_SECRET = os.urandom(32).hex()
     env = os.environ.copy()
-    env["TG_TOKEN"] = manager_token
-    env["MAX_USERS"] = str(min(10, max(1, int(env.get("WHATSAPP_MAX_USERS", "10")))))
+    env["TELEGRAM_BOT_TOKEN"] = TOKEN
+    env["WHATSAPP_CONTROL_SECRET"] = WHATSAPP_CONTROL_SECRET
+    env["WHATSAPP_CONTROL_PORT"] = str(WHATSAPP_CONTROL_PORT)
+    env["WHATSAPP_MAX_USERS"] = str(min(10, max(1, int(env.get("WHATSAPP_MAX_USERS", "10")))))
     env["WHATSAPP_SESSIONS_DIR"] = str(sessions_dir)
     try:
         WHATSAPP_PROCESS = subprocess.Popen([node, "telegram.js"], cwd=str(app_dir), env=env)
-        print(f"[WhatsApp] Gestionnaire démarré (limite : {env['MAX_USERS']} comptes).")
+        print(f"[WhatsApp] Baileys démarré (max {env['WHATSAPP_MAX_USERS']} comptes, contrôle via le bot principal).")
     except Exception as exc:
         WHATSAPP_PROCESS = None
+        WHATSAPP_CONTROL_SECRET = None
         print(f"[WhatsApp] Démarrage impossible : {type(exc).__name__}: {exc}")
 
 def stop_whatsapp_service():
@@ -84,6 +86,87 @@ def stop_whatsapp_service():
             try: proc.kill()
             except Exception: pass
 
+async def whatsapp_control(action, user_id, phone=None):
+    if not WHATSAPP_PROCESS or WHATSAPP_PROCESS.poll() is not None or not WHATSAPP_CONTROL_SECRET:
+        raise RuntimeError("Le service Baileys n'est pas démarré. Vérifie Node.js 20+ dans la console.")
+    payload = {"userId": str(user_id)}
+    if phone:
+        payload["phone"] = phone
+    url = f"http://127.0.0.1:{WHATSAPP_CONTROL_PORT}/{action}"
+    request = urllib.request.Request(
+        url, data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type":"application/json", "X-WA-Secret":WHATSAPP_CONTROL_SECRET},
+        method="POST"
+    )
+    def call():
+        try:
+            with urllib.request.urlopen(request, timeout=12) as response:
+                return json.loads(response.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            detail = exc.read().decode("utf-8", errors="replace")
+            try: detail = json.loads(detail).get("error", detail)
+            except Exception: pass
+            raise RuntimeError(str(detail)) from exc
+    return await asyncio.to_thread(call)
+
+async def whatsapp_menu(update, context):
+    await reply(update,
+        "📱 WHATSAPP — CONNEXION BAILEYS\\n\\n"
+        "Ce module utilise Baileys (WhatsApp Web), pas l’API WhatsApp Cloud.\\n"
+        "1. Lis les conditions : /whatsapp\\n"
+        "2. Accepte : /wa_accept\\n"
+        "3. Connecte ton propre numéro : /wa_connect 223XXXXXXXX\\n"
+        "4. Vérifie : /wa_status\\n"
+        "Déconnexion : /wa_stop\\n\\n"
+        "⚠️ La session donne au serveur un accès technique à ton compte et à tes messages. "
+        "Ne connecte que ton propre compte. Ne partage jamais le code de liaison."
+    )
+
+async def whatsapp_start(update, context):
+    await whatsapp_menu(update, context)
+
+async def whatsapp_accept(update, context):
+    context.user_data["whatsapp_consent"] = True
+    await reply(update, "Accord enregistré pour cette session Telegram. Tu peux maintenant utiliser /wa_connect 223XXXXXXXX.")
+
+async def whatsapp_connect(update, context):
+    if update.effective_chat.type != "private":
+        await reply(update, "Pour protéger ton code de liaison, utilise cette commande en message privé avec le bot.")
+        return
+    if not context.user_data.get("whatsapp_consent"):
+        await reply(update, "Lis d’abord /whatsapp puis confirme avec /wa_accept.")
+        return
+    phone = "".join(context.args).replace("+", "").replace(" ", "").replace("-", "")
+    if not phone.isdigit() or not 8 <= len(phone) <= 15:
+        await reply(update, "Format international attendu : /wa_connect 223XXXXXXXX")
+        return
+    try:
+        result = await whatsapp_control("connect", update.effective_user.id, phone)
+        await reply(update, "⏳ " + result.get("message", "Connexion Baileys lancée."))
+    except Exception as exc:
+        await reply(update, "❌ Connexion impossible : " + str(exc))
+
+async def whatsapp_status(update, context):
+    try:
+        result = await whatsapp_control("status", update.effective_user.id)
+        if not result.get("active"):
+            message = "Aucune session WhatsApp active. Utilise /whatsapp puis /wa_connect."
+        elif result.get("connected"):
+            message = "✅ WhatsApp connecté pour le numéro " + str(result.get("phone")) + "."
+        else:
+            message = "⏳ Session en cours de connexion pour " + str(result.get("phone")) + ". Attends le code envoyé ici."
+        message += f"\\nComptes utilisés : {result.get('activeCount', 0)}/{result.get('maximum', 10)}."
+        await reply(update, message)
+    except Exception as exc:
+        await reply(update, "❌ " + str(exc))
+
+async def whatsapp_stop(update, context):
+    try:
+        result = await whatsapp_control("stop", update.effective_user.id)
+        await reply(update, "✅ " + result.get("message", "Session WhatsApp déconnectée."))
+    except Exception as exc:
+        await reply(update, "❌ " + str(exc))
+
 (DB := DATA / "projects.sqlite3").touch(exist_ok=True)
 SESSIONS = {}
 ACTIVE_JOBS = set()
@@ -91,7 +174,7 @@ PHOTO_ANALYSIS_TASKS = {}
 AUTO_ANALYSIS_DELAY = float(os.getenv("AUTO_ANALYSIS_DELAY", "5"))
 
 KEYBOARD = InlineKeyboardMarkup([
-    [InlineKeyboardButton("🌐 DASHBOARD", callback_data="dash_home")],
+    [InlineKeyboardButton("🌐 DASHBOARD", callback_data="dash_home"), InlineKeyboardButton("📱 WHATSAPP", callback_data="dash_whatsapp")],
     [InlineKeyboardButton("🧊 OVERVIEW", callback_data="dash_overview"), InlineKeyboardButton("💎 VIP CLUB", callback_data="dash_vip")],
     [InlineKeyboardButton("🎁 DAILY REWARD", callback_data="dash_reward"), InlineKeyboardButton("🎮 GAMES", callback_data="dash_games")],
     [InlineKeyboardButton("🚀 CREATE PANEL", callback_data="dash_create"), InlineKeyboardButton("📦 MY PROJECTS", callback_data="dash_projects")],
@@ -162,7 +245,7 @@ async def reply(update, text):
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.effective_message.reply_text(
-        "🎬 ANIME RÉVOLUTION AI\n\nV5 : écris « Crée un récap de Black Clover » pour générer un récit et 4 illustrations originales. Écris « Continue Black Clover » pour reprendre sa progression. Utilise /series pour voir tes mangas sauvegardés. Tu peux aussi envoyer jusqu’à 30 photos puis utiliser /video.",
+        "🎬 ANIME RÉVOLUTION AI\n\n📱 WhatsApp Baileys : /whatsapp pour connecter ton compte.\n\nV5 : écris « Crée un récap de Black Clover » pour générer un récit et 4 illustrations originales. Écris « Continue Black Clover » pour reprendre sa progression. Utilise /series pour voir tes mangas sauvegardés. Tu peux aussi envoyer jusqu’à 30 photos puis utiliser /video.",
         reply_markup=KEYBOARD
     )
 
@@ -1086,7 +1169,7 @@ async def post_init(app):
     db_init()
     series_engine.init(DB)
     commands = [
-        ("start", "Ouvrir le menu"), ("aide", "Afficher l’aide"),
+        ("start", "Ouvrir le menu"), ("aide", "Afficher l’aide"),\n        ("whatsapp", "Connexion WhatsApp avec Baileys"), ("wa_accept", "Accepter les conditions WhatsApp"),\n        ("wa_connect", "Connecter mon numéro WhatsApp"), ("wa_status", "État WhatsApp"), ("wa_stop", "Déconnecter WhatsApp"),
         ("manga", "Créer ou continuer un récap manga"), ("continue", "Continuer un manga sauvegardé"),
         ("video", "Créer automatiquement une vidéo depuis les photos"),
         ("texte", "Ajouter une narration"), ("ia", "Analyser les images"),
@@ -1122,7 +1205,7 @@ def main():
         .post_init(post_init).build()
     )
     app.add_handler(CommandHandler("start", start))
-    app.add_handler(CommandHandler("aide", help_cmd))
+    app.add_handler(CommandHandler("aide", help_cmd))\n    app.add_handler(CommandHandler("whatsapp", whatsapp_start))\n    app.add_handler(CommandHandler("wa_accept", whatsapp_accept))\n    app.add_handler(CommandHandler("wa_connect", whatsapp_connect))\n    app.add_handler(CommandHandler("wa_status", whatsapp_status))\n    app.add_handler(CommandHandler("wa_stop", whatsapp_stop))
     app.add_handler(CommandHandler("manga", manga_command))
     app.add_handler(CommandHandler("continue", continue_command))
     app.add_handler(CommandHandler("series", series_list_command))
