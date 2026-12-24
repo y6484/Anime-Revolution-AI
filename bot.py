@@ -733,12 +733,25 @@ async def create_video(update, context):
             await status.edit_text("Vidéo créée, mais trop volumineuse pour l'envoi Telegram. Elle est enregistrée dans tes projets sur le serveur.")
             return
         stage = "envoi de la vidéo sur Telegram"
-        await status.edit_text("📤 Vidéo créée. Envoi sur Telegram en cours…")
-        with final.open("rb") as f:
-            await update.effective_message.reply_video(
-                f, supports_streaming=True, caption="🎬 Anime Révolution AI V5",
-                read_timeout=180, write_timeout=600, connect_timeout=30, pool_timeout=30
-            )
+        size_mb = final.stat().st_size / (1024 * 1024)
+        print(f"[TELEGRAM_UPLOAD] Début envoi: {final.name}, {size_mb:.2f} Mo", flush=True)
+        await status.edit_text(f"📤 Vidéo créée ({size_mb:.1f} Mo). Envoi sur Telegram…")
+        try:
+            with final.open("rb") as video_file:
+                await asyncio.wait_for(
+                    update.effective_message.reply_video(
+                        video_file, supports_streaming=True, caption="🎬 Anime Révolution AI V5",
+                        read_timeout=180, write_timeout=180, connect_timeout=30, pool_timeout=30
+                    ),
+                    timeout=240
+                )
+        except asyncio.TimeoutError as upload_error:
+            raise RuntimeError(
+                "Telegram n'a pas terminé l'envoi en 4 minutes. "
+                "La vidéo reste enregistrée dans les projets du serveur. "
+                "Vérifie la connexion sortante de KELVHOST et la taille du fichier."
+            ) from upload_error
+        print(f"[TELEGRAM_UPLOAD] Envoi terminé: {final.name}", flush=True)
         await status.edit_text("✅ Vidéo terminée et envoyée !")
     except Exception as e:
         pending_series = s.pop("series_pending", None)
