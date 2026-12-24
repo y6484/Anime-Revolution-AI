@@ -1058,10 +1058,10 @@ async def post_init(app):
 def main():
     if not TOKEN:
         raise SystemExit("TELEGRAM_BOT_TOKEN manquant dans les variables d'environnement.")
-    start_whatsapp_service()
     for binary in ("ffmpeg","ffprobe"):
         if shutil.which(binary) is None:
             raise SystemExit(f"{binary} introuvable : installe FFmpeg sur l'hébergement.")
+    start_whatsapp_service()
     # Les délais par défaut de Telegram sont trop courts pour téléverser une vidéo.
     # On garde un délai normal pour le polling et un délai long pour les médias.
     telegram_request = HTTPXRequest(
