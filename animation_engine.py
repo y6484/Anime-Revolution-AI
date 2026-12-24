@@ -134,7 +134,7 @@ def _render_scene(path, index, caption, prompt):
 
 
 def generate_video(story_prompt: str, output_path: Path) -> Path:
-    """Render a 15-second 2D motion-comic locally; no API key or cloud quota."""
+    """Render a 15-second 2D motion-comic locally, one scene at a time."""
     prompt = (story_prompt or "").strip()
     if not prompt:
         raise ValueError("Le scénario est vide.")
@@ -147,37 +147,69 @@ def generate_video(story_prompt: str, output_path: Path) -> Path:
     work = output_path.parent / (output_path.stem + "_frames")
     work.mkdir(parents=True, exist_ok=True)
     beats = _story_beats(prompt)
-    images = []
-    for index, beat in enumerate(beats):
-        frame = work / f"scene_{index+1:02d}.png"
-        _render_scene(frame, index, beat, prompt)
-        images.append(frame)
+    concat_file = work / "segments.txt"
+    segments = []
 
-    # One still per scene, smooth centered zoom only; low memory settings suit 2 GB hosting.
-    command = [ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-threads", "1"]
-    for frame in images:
-        command += ["-loop", "1", "-t", str(SCENE_SECONDS), "-i", str(frame)]
-    filters = []
-    for i in range(len(images)):
-        filters.append(
-            f"[{i}:v]scale=720:1280:force_original_aspect_ratio=increase,"
-            f"crop=720:1280,zoompan=z='min(1.0+0.10*on/({round(SCENE_SECONDS*FPS)}),1.10)':"
-            "x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':"
-            f"d=1:s=360x640:fps={FPS},trim=duration={SCENE_SECONDS},"
-            f"setpts=PTS-STARTPTS,setsar=1[v{i}]"
+    # Render each scene in a separate FFmpeg process to keep peak RAM very low.
+    frames_per_scene = round(SCENE_SECONDS * FPS)
+    for index, beat in enumerate(beats):
+        still = work / f"scene_{index+1:02d}.png"
+        segment = work / f"segment_{index+1:02d}.mp4"
+        _render_scene(still, index, beat, prompt)
+        zoom_filter = (
+            f"scale={WIDTH}:{HEIGHT}:force_original_aspect_ratio=increase,"
+            f"crop={WIDTH}:{HEIGHT},"
+            f"zoompan=z='min(zoom+0.0009,1.05)':"
+            f"x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':"
+            f"d={frames_per_scene}:s={WIDTH}x{HEIGHT}:fps={FPS},"
+            "setsar=1,format=yuv420p"
         )
-    filters.append("".join(f"[v{i}]" for i in range(len(images))) + f"concat=n={len(images)}:v=1:a=0,format=yuv420p[v]")
-    command += ["-filter_complex", ";".join(filters), "-map", "[v]", "-an",
-                "-t", "15", "-r", str(FPS), "-c:v", "libx264", "-preset", "ultrafast",
-                "-threads:v", "1", "-crf", "29", "-pix_fmt", "yuv420p",
-                "-movflags", "+faststart", str(output_path)]
+        command = [
+            ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
+            "-threads", "1", "-loop", "1", "-framerate", str(FPS),
+            "-i", str(still), "-vf", zoom_filter,
+            "-frames:v", str(frames_per_scene),
+            "-an", "-c:v", "libx264", "-preset", "ultrafast",
+            "-threads:v", "1", "-crf", "30", "-pix_fmt", "yuv420p",
+            "-movflags", "+faststart", str(segment)
+        ]
+        try:
+            result = subprocess.run(
+                command, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                timeout=150, check=False
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise RuntimeError(f"Le rendu de la scène {index+1} a dépassé 150 secondes.") from exc
+        if result.returncode != 0 or not segment.is_file() or segment.stat().st_size < 1000:
+            detail = result.stderr.decode("utf-8", errors="replace")[-700:]
+            raise RuntimeError(
+                f"FFmpeg a échoué sur la scène {index+1} : "
+                + (detail or f"code {result.returncode}")
+            )
+        segments.append(segment)
+
+    # The segments share identical codec settings, so concat demuxer can join them without re-encoding.
+    with concat_file.open("w", encoding="utf-8") as handle:
+        for segment in segments:
+            safe_path = str(segment.resolve()).replace("'", "'\\''")
+            handle.write(f"file '{safe_path}'\\n")
+
+    concat_command = [
+        ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
+        "-threads", "1", "-f", "concat", "-safe", "0",
+        "-i", str(concat_file), "-c", "copy",
+        "-movflags", "+faststart", str(output_path)
+    ]
     try:
-        result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=240, check=False)
+        result = subprocess.run(
+            concat_command, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            timeout=90, check=False
+        )
     except subprocess.TimeoutExpired as exc:
-        raise RuntimeError("Le rendu local a dépassé 4 minutes. Réessaie avec un scénario plus court.") from exc
+        raise RuntimeError("L'assemblage final a dépassé 90 secondes.") from exc
     if result.returncode != 0:
-        detail = result.stderr.decode("utf-8", errors="replace")[-900:]
-        raise RuntimeError("FFmpeg n'a pas terminé le rendu : " + (detail or f"code {result.returncode}"))
+        detail = result.stderr.decode("utf-8", errors="replace")[-700:]
+        raise RuntimeError("FFmpeg n'a pas assemblé les scènes : " + (detail or f"code {result.returncode}"))
     if not output_path.is_file() or output_path.stat().st_size < 20_000:
-        raise RuntimeError("Le rendu local n'a pas produit de MP4 valide.")
+        raise RuntimeError("Le rendu local n'a pas produit un MP4 valide.")
     return output_path
