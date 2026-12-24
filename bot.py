@@ -20,6 +20,7 @@ import supabase_backend as cloud
 import series_engine
 import video_engine
 import animation_engine
+import promo_engine
 
 TOKEN = os.getenv("TELEGRAM_BOT_TOKEN")
 GEMINI_KEY = os.getenv("GEMINI_API_KEY")
@@ -43,6 +44,7 @@ AUTO_ANALYSIS_DELAY = float(os.getenv("AUTO_ANALYSIS_DELAY", "5"))
 
 KEYBOARD = ReplyKeyboardMarkup([
     ["🎬 CRÉER LA VIDÉO"],
+    ["📣 PROMOUVOIR MA PAGE"],
     ["♻️ NOUVEAU RÉCAP", "📤 DERNIÈRE VIDÉO"],
     ["❓ AIDE"]
 ], resize_keyboard=True, is_persistent=True)
@@ -110,6 +112,9 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "Pour commencer un autre récap, appuie sur « ♻️ NOUVEAU RÉCAP ».",
         reply_markup=KEYBOARD
     )
+
+async def promo_menu(update, context):
+    await reply(update, "📣 ANIME RÉVOLUTION — PROMOTION\n\n" + promo_engine.status_text() + "\n\nPage : " + promo_engine.PAGE_URL)
 
 async def dashboard(update, context):
     await update.effective_message.reply_text("🎬 ANIME RÉVOLUTION AI", reply_markup=KEYBOARD)
@@ -311,6 +316,7 @@ async def receive_text(update, context):
         "♻️ NOUVEAU RÉCAP": reset,
         "📤 DERNIÈRE VIDÉO": resend_last_video,
         "❓ AIDE": help_cmd,
+        "📣 PROMOUVOIR MA PAGE": promo_menu,
     }
     fn = actions.get(text)
     if fn:
@@ -344,7 +350,7 @@ async def receive_photo(update, context):
         update,
         f"📸 Image reçue ({len(s['photos'])}/{MAX_PHOTOS}). "
         "Continue à envoyer les pages dans l'ordre. Quand tu as terminé, appuie sur 🎬 CRÉER LA VIDÉO."
-    ).
+    )
 
 async def auto_analyse_after_upload(update, context):
     try:
@@ -1015,8 +1021,11 @@ async def post_init(app):
         ("video", "Créer une vidéo depuis les images envoyées"),
         ("renvoyer", "Renvoyer la dernière vidéo"),
         ("reset", "Préparer un nouveau récapitulatif"),
+        ("promo", "État de la promotion Facebook"),
     ]
     await app.bot.set_my_commands([BotCommand(name, description) for name, description in commands])
+    if promo_engine.is_configured():
+        app.create_task(promo_engine.daily_loop(app.bot), name="promo-daily-loop")
 
 def main():
     if not TOKEN:
@@ -1044,6 +1053,7 @@ def main():
     app.add_handler(CommandHandler("video", video_command))
     app.add_handler(CommandHandler("renvoyer", resend_last_video))
     app.add_handler(CommandHandler("reset", reset))
+    app.add_handler(CommandHandler("promo", promo_menu))
     app.add_handler(MessageHandler(filters.PHOTO, receive_photo))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, receive_text))
     print("Anime Révolution AI — mode simple images vers vidéo démarré.")
