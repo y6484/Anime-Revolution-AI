@@ -114,7 +114,7 @@ async def reply(update, text):
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.effective_message.reply_text(
-        "🎬 ANIME RÉVOLUTION AI\\n\\nV5 + STUDIO 3D : écris « Crée un récap de Black Clover » pour le récap manga, ou utilise /animation pour créer un court-métrage 3D original. /series affiche tes mangas sauvegardés. Tu peux aussi envoyer des photos puis utiliser /video.",
+        "🎬 ANIME RÉVOLUTION AI\n\nV5 + STUDIO 3D : écris « Crée un récap de Black Clover » pour le récap manga, ou utilise /animation pour créer un court-métrage 3D original. /series affiche tes mangas sauvegardés. Tu peux aussi envoyer des photos puis utiliser /video.",
         reply_markup=KEYBOARD
     )
 
@@ -122,7 +122,7 @@ async def dashboard(update, context):
     await update.effective_message.reply_text("🌐 ANIME RÉVOLUTION AI — DASHBOARD\nChoisis une fonctionnalité :", reply_markup=KEYBOARD)
 
 async def help_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await reply(update, "RÉCAP MANGA : /manga Nom, /continue Nom, /series, /video.\\nSTUDIO 3D : /animation puis décris ton histoire ; le bot génère un clip vertical original d'environ 15 secondes.\\n\\nAutres commandes : /ia, /texte, /creer, /edit, /pdf, /qualite, /voix, /musique, /medias, /projets, /reset, /version.")
+    await reply(update, "RÉCAP MANGA : /manga Nom, /continue Nom, /series, /video.\nSTUDIO 3D : /animation puis décris ton histoire ; le bot génère un clip vertical original d'environ 15 secondes.\n\nAutres commandes : /ia, /texte, /creer, /edit, /pdf, /qualite, /voix, /musique, /medias, /projets, /reset, /version.")
 
 async def create_manga_pdf(update, context):
     s = session(update.effective_user.id)
@@ -298,12 +298,12 @@ async def animation_command(update, context):
     context.user_data["awaiting_animation_prompt"] = True
     await reply(
         update,
-        "🎥 STUDIO ANIMATION 3D\\n\\n"
+        "🎥 STUDIO ANIMATION 3D\n\n"
         "Décris ton histoire en quelques phrases : personnages originaux, lieu, "
-        "action et ambiance.\\n\\n"
+        "action et ambiance.\n\n"
         "Je vais demander un clip 3D vertical d'environ 15 secondes. "
         "Exemple : « Un nouvel élève arrive dans une classe, les autres se retournent "
-        "et le professeur lui souhaite la bienvenue. »\\n\\n"
+        "et le professeur lui souhaite la bienvenue. »\n\n"
         "Envoie maintenant ton idée."
     )
 
@@ -328,7 +328,7 @@ async def create_animation_video(update, context, prompt):
     ACTIVE_JOBS.add(uid)
     output = s["folder"] / f"animation_3d_{int(time.time())}.mp4"
     status = await update.effective_message.reply_text(
-        "🎥 Studio 3D : préparation de ton histoire…\\n"
+        "🎥 Studio 3D : préparation de ton histoire…\n"
         "Le rendu vidéo peut prendre plusieurs minutes."
     )
     try:
@@ -1123,7 +1123,7 @@ async def reset(update, context):
     await reply(update, "♻️ Session réinitialisée. Les exports enregistrés ne sont pas supprimés.")
 
 async def version(update, context):
-    await reply(update, "Anime Révolution AI V5.1.0\\nRécaps multi-mangas conservés + Studio Animation 3D Gemini Omni (clips verticaux originaux).")
+    await reply(update, "Anime Révolution AI V5.1.0\nRécaps multi-mangas conservés + Studio Animation 3D Gemini Omni (clips verticaux originaux).")
 
 async def post_init(app):
     db_init()
