@@ -8,6 +8,8 @@ import sqlite3
 import subprocess
 import signal
 import tempfile
+import tarfile
+import platform
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -37,12 +39,52 @@ WHATSAPP_PROCESS = None
 WHATSAPP_CONTROL_SECRET = None
 WHATSAPP_CONTROL_PORT = int(os.getenv("WHATSAPP_CONTROL_PORT", "8765"))
 
+def ensure_node_runtime():
+    """Use system Node.js when available; otherwise install a private copy in DATA."""
+    node, npm = shutil.which("node"), shutil.which("npm")
+    if node and npm:
+        try:
+            version = subprocess.check_output([node, "--version"], text=True, timeout=10).strip()
+            major = int(version.lstrip("v").split(".")[0])
+            if major >= 20:
+                return node, npm
+            print(f"[WhatsApp] Node.js {version} trop ancien ; installation privée de Node.js 22.")
+        except Exception:
+            print("[WhatsApp] Version Node.js système illisible ; installation privée.")
+    machine = platform.machine().lower()
+    arch = {"x86_64":"x64", "amd64":"x64", "aarch64":"arm64", "arm64":"arm64"}.get(machine)
+    if not arch:
+        raise RuntimeError(f"Architecture non prise en charge pour Node.js : {machine}")
+    version = "v22.16.0"
+    folder = DATA / "node-runtime" / f"node-{version}-linux-{arch}"
+    node = folder / "bin" / "node"
+    npm = folder / "bin" / "npm"
+    if not node.is_file() or not npm.is_file():
+        root = DATA / "node-runtime"
+        root.mkdir(parents=True, exist_ok=True)
+        url = f"https://nodejs.org/dist/{version}/node-{version}-linux-{arch}.tar.xz"
+        archive = root / f"node-{version}-linux-{arch}.tar.xz"
+        print(f"[WhatsApp] Node.js absent : téléchargement privé de {version} ({arch})…")
+        request = urllib.request.Request(url, headers={"User-Agent":"Anime-Revolution-AI/1.0"})
+        with urllib.request.urlopen(request, timeout=90) as response, open(archive, "wb") as output:
+            shutil.copyfileobj(response, output)
+        with tarfile.open(archive, "r:xz") as bundle:
+            bundle.extractall(root, filter="data")
+        archive.unlink(missing_ok=True)
+    version_text = subprocess.check_output([str(node), "--version"], text=True, timeout=10).strip()
+    if int(version_text.lstrip("v").split(".")[0]) < 20:
+        raise RuntimeError(f"Node.js 20+ requis, version obtenue : {version_text}")
+    print(f"[WhatsApp] Node.js privé prêt : {version_text}")
+    return str(node), str(npm)
+
+
 def start_whatsapp_service():
     """Run Baileys locally; the existing Python Telegram bot remains the only poller."""
     global WHATSAPP_PROCESS, WHATSAPP_CONTROL_SECRET
-    node, npm = shutil.which("node"), shutil.which("npm")
-    if not node or not npm:
-        print("[WhatsApp] Désactivé : Node.js 20+ et npm sont requis.")
+    try:
+        node, npm = ensure_node_runtime()
+    except Exception as exc:
+        print(f"[WhatsApp] Installation/détection Node.js impossible : {type(exc).__name__}: {exc}")
         return
     app_dir = Path(__file__).resolve().parent / "whatsapp"
     required = ("telegram.js", "commands.js", "send.js", "package.json")
