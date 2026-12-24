@@ -36,6 +36,41 @@ class VideoEngine:
             # Keep compatibility with unusual formats Pillow cannot decode.
             return source
 
+    async def validate_video(self, source):
+        """Reject incomplete or unreadable video containers before starting the montage."""
+        source = Path(source)
+        process = await asyncio.create_subprocess_exec(
+            "ffprobe", "-v", "error", "-select_streams", "v:0",
+            "-show_entries", "stream=codec_type,width,height",
+            "-show_entries", "format=duration", "-of", "json", str(source),
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+        )
+        stdout, stderr = await process.communicate()
+        if process.returncode:
+            detail = stderr.decode(errors="ignore").strip()
+            raise ValueError(detail[-500:] or "conteneur vidéo illisible")
+        try:
+            info = __import__("json").loads(stdout.decode("utf-8", errors="replace"))
+            streams = info.get("streams") or []
+            duration = float((info.get("format") or {}).get("duration") or 0)
+        except (ValueError, TypeError):
+            raise ValueError("métadonnées vidéo invalides")
+        if not streams or duration <= 0:
+            raise ValueError("aucune piste vidéo exploitable ou durée nulle")
+        return True
+
+    def validate_image(self, source):
+        """Check that an image is complete and decodable by Pillow."""
+        source = Path(source)
+        try:
+            with Image.open(source) as image:
+                image.verify()
+            with Image.open(source) as image:
+                image.load()
+            return True
+        except Exception as exc:
+            raise ValueError(f"image illisible ({type(exc).__name__})") from exc
+
     def image_command(self, source, index, seconds, output):
         source = self.prepare_image(source, index)
         frames = max(2, round(float(seconds) * self.fps))
@@ -85,7 +120,8 @@ class VideoEngine:
         _, stderr = await process.communicate()
         if process.returncode:
             code = process.returncode
-            detail = stderr.decode(errors="ignore")[-900:].strip()
+            # FFmpeg place parfois l'erreur utile après sa bannière de configuration.
+            detail = stderr.decode(errors="ignore")[-1800:].strip()
             reason = (
                 " — processus tué (SIGKILL), limite mémoire/ressources probable"
                 if code == -9 else ""
