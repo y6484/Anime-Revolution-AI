@@ -128,7 +128,7 @@ async def main_menu(update, context):
     await update.effective_message.reply_text("🎬 MENU PRINCIPAL :", reply_markup=KEYBOARD)
 
 async def help_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await reply(update, "CATALOGUE : /catalogue Nom, /ajouter 1, /favoris. Sources officielles et métadonnées ; aucun téléchargement non autorisé de pages.\nRÉCAP MANGA : /manga Nom, /continue Nom, /series, /video.\nSTUDIO ANIMATION : /animation puis décris ton histoire ; le bot crée localement une vidéo illustrée verticale d'environ 15 secondes. C'est un motion-comic 2D, pas une vraie vidéo 3D. Aucun quota Gemini vidéo.\n\nAutres commandes : /ia, /texte, /creer, /edit, /pdf, /qualite, /voix, /musique, /medias, /projets, /reset, /version.")
+    await reply(update, "CATALOGUE : /catalogue Nom, /ajouter 1, /favoris, /progress 1 25, /lectures. Sources officielles et métadonnées ; aucun téléchargement non autorisé de pages.\nRÉCAP MANGA : /manga Nom, /continue Nom, /series, /video.\nSTUDIO ANIMATION : /animation puis décris ton histoire ; le bot crée localement une vidéo illustrée verticale d'environ 15 secondes. C'est un motion-comic 2D, pas une vraie vidéo 3D. Aucun quota Gemini vidéo.\n\nAutres commandes : /ia, /texte, /creer, /edit, /pdf, /qualite, /voix, /musique, /medias, /projets, /reset, /version.")
 
 async def _run_catalogue_search(update, context, title):
     from catalogue import service as catalogue
@@ -138,11 +138,21 @@ async def _run_catalogue_search(update, context, title):
         context.user_data["catalogue_last_results"] = results
         message = catalogue.format_results(results)
         if results:
-            message += "\n\n<b>Sources officielles à vérifier :</b>"
-            media_type = results[0].get("media_type", "") if results else ""
-            for label, url in catalogue.official_search_links(title, media_type):
-                message += f'\n<a href="{url}">{label}</a>'
-            message += "\n\nPour ajouter un titre à tes favoris : /ajouter 1"
+            media_type = results[0].get("media_type", "")
+            official_links = catalogue.official_search_links(title, media_type)
+            if official_links:
+                message += "\n\n<b>Plateforme officielle à consulter :</b>"
+                for label, url in official_links:
+                    message += f'\n<a href="{url}">{label}</a>'
+            else:
+                message += "\n\nAucune plateforme officielle vérifiée automatiquement pour cette origine."
+            message += (
+                "\n\n<b>Disponibilité :</b> non vérifiée automatiquement ; "
+                "le catalogue AniList ne confirme ni les droits ni les chapitres accessibles dans ton pays."
+                "\n\nPour ajouter aux favoris : /ajouter 1"
+                "\nPour suivre ta lecture : /progress 1 25"
+                "\nPour voir tes lectures : /lectures"
+            )
         await status.edit_text(message, parse_mode="HTML", disable_web_page_preview=True)
     except Exception as exc:
         await status.edit_text("❌ Recherche impossible : " + str(exc)[:350])
@@ -183,6 +193,36 @@ async def catalogue_favourites_command(update: Update, context: ContextTypes.DEF
     for index, (work_id, title, media_type, url) in enumerate(rows, 1):
         lines.append(f"{index}. {title} — {media_type}\n{url}")
     await reply(update, "\n\n".join(lines))
+
+
+async def catalogue_progress_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    from catalogue import service as catalogue
+    results = context.user_data.get("catalogue_last_results") or []
+    if len(context.args) < 2 or not context.args[0].isdigit():
+        await reply(update, "Utilise /progress numéro résultat chapitre. Exemple : /progress 1 25")
+        return
+    index = int(context.args[0]) - 1
+    chapter = " ".join(context.args[1:]).strip()
+    if index < 0 or index >= len(results):
+        await reply(update, "Numéro invalide. Lance d'abord /catalogue Nom.")
+        return
+    work = results[index]
+    await asyncio.to_thread(
+        catalogue.set_progress, DB, update.effective_user.id,
+        work["id"], work["title"], chapter
+    )
+    await reply(update, f"📖 Progression enregistrée : {work['title']} — chapitre {chapter}.")
+
+async def catalogue_reading_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    from catalogue import service as catalogue
+    rows = await asyncio.to_thread(catalogue.list_progress, DB, update.effective_user.id)
+    if not rows:
+        await reply(update, "📖 Aucune lecture suivie. Recherche un titre puis utilise /progress 1 25.")
+        return
+    lines = ["📖 MES LECTURES"]
+    for index, (work_id, title, chapter, updated_at) in enumerate(rows, 1):
+        lines.append(f"{index}. {title} — chapitre {chapter or 'non renseigné'}")
+    await reply(update, "\\n\\n".join(lines))
 
 async def create_manga_pdf(update, context):
     s = session(update.effective_user.id)
@@ -1175,7 +1215,7 @@ async def post_init(app):
     commands = [
         ("start", "Ouvrir le menu"), ("aide", "Afficher l’aide"),
         ("manga", "Créer ou continuer un récap manga"), ("continue", "Continuer un manga sauvegardé"),
-        ("catalogue", "Rechercher un manga ou manhwa"), ("ajouter", "Ajouter un résultat aux favoris"), ("favoris", "Voir les titres favoris"),
+        ("catalogue", "Rechercher un manga ou manhwa"), ("ajouter", "Ajouter un résultat aux favoris"), ("favoris", "Voir les titres favoris"), ("progress", "Enregistrer le chapitre lu"), ("lectures", "Voir les lectures suivies"),
         ("animation", "Créer une courte animation illustrée"),
         ("video", "Créer automatiquement une vidéo depuis les photos"),
         ("texte", "Ajouter une narration"), ("ia", "Analyser les images"),
@@ -1218,6 +1258,8 @@ def main():
     app.add_handler(CommandHandler("catalogue", catalogue_command))
     app.add_handler(CommandHandler("ajouter", catalogue_add_command))
     app.add_handler(CommandHandler("favoris", catalogue_favourites_command))
+    app.add_handler(CommandHandler("progress", catalogue_progress_command))
+    app.add_handler(CommandHandler("lectures", catalogue_reading_command))
     app.add_handler(CommandHandler("video", video_command))
     app.add_handler(CommandHandler("texte", set_script))
     app.add_handler(CommandHandler("ia", ai_script))
