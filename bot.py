@@ -38,6 +38,7 @@ DATA.mkdir(parents=True, exist_ok=True)
 WHATSAPP_PROCESS = None
 WHATSAPP_CONTROL_SECRET = None
 WHATSAPP_CONTROL_PORT = int(os.getenv("WHATSAPP_CONTROL_PORT", "8765"))
+WHATSAPP_START_ERROR = None
 
 def ensure_node_runtime():
     """Use system Node.js when available; otherwise install a private copy in DATA."""
@@ -81,25 +82,38 @@ def ensure_node_runtime():
 
 def start_whatsapp_service():
     """Run Baileys locally; the existing Python Telegram bot remains the only poller."""
-    global WHATSAPP_PROCESS, WHATSAPP_CONTROL_SECRET
+    global WHATSAPP_PROCESS, WHATSAPP_CONTROL_SECRET, WHATSAPP_START_ERROR
+    WHATSAPP_START_ERROR = None
     try:
         node, npm = ensure_node_runtime()
     except Exception as exc:
-        print(f"[WhatsApp] Installation/détection Node.js impossible : {type(exc).__name__}: {exc}")
+        WHATSAPP_START_ERROR = f"Node.js indisponible : {type(exc).__name__}: {exc}"
+        print(f"[WhatsApp] {WHATSAPP_START_ERROR}", flush=True)
         return
     app_dir = Path(__file__).resolve().parent / "whatsapp"
     required = ("telegram.js", "commands.js", "send.js", "package.json")
     if not all((app_dir / name).is_file() for name in required):
-        print("[WhatsApp] Fichiers du module incomplets ; module non démarré.")
+        WHATSAPP_START_ERROR = "Fichiers du module incomplets dans le dossier whatsapp/."
+        print(f"[WhatsApp] {WHATSAPP_START_ERROR}", flush=True)
         return
     if not (app_dir / "node_modules" / "@whiskeysockets" / "baileys").exists():
         print("[WhatsApp] Installation initiale des dépendances Baileys…")
         try:
-            subprocess.run([npm, "install", "--omit=dev", "--no-audit", "--no-fund"],
-                           cwd=str(app_dir), check=True, timeout=300)
+            install_env = os.environ.copy()
+            install_env["PATH"] = str(Path(node).parent) + os.pathsep + install_env.get("PATH", "")
+            install_env["NODE_OPTIONS"] = "--max-old-space-size=512"
+            subprocess.run([npm, "install", "--omit=dev", "--no-audit", "--no-fund", "--prefer-online"],
+                           cwd=str(app_dir), env=install_env, check=True, timeout=600)
         except Exception as exc:
-            print(f"[WhatsApp] Installation impossible : {type(exc).__name__}: {exc}")
+            WHATSAPP_START_ERROR = f"Installation Baileys impossible : {type(exc).__name__}: {exc}"
+            print(f"[WhatsApp] {WHATSAPP_START_ERROR}", flush=True)
             return
+    check = subprocess.run([node, "-e", "require.resolve('@whiskeysockets/baileys');require.resolve('pino')"],
+                           cwd=str(app_dir), capture_output=True, text=True, timeout=20)
+    if check.returncode:
+        WHATSAPP_START_ERROR = "Dépendances Node.js absentes ou incomplètes : " + (check.stderr or check.stdout)[-500:]
+        print(f"[WhatsApp] {WHATSAPP_START_ERROR}", flush=True)
+        return
     sessions_dir = DATA / "whatsapp" / "sessions"
     sessions_dir.mkdir(parents=True, exist_ok=True)
     WHATSAPP_CONTROL_SECRET = os.urandom(32).hex()
@@ -111,11 +125,33 @@ def start_whatsapp_service():
     env["WHATSAPP_SESSIONS_DIR"] = str(sessions_dir)
     try:
         WHATSAPP_PROCESS = subprocess.Popen([node, "telegram.js"], cwd=str(app_dir), env=env)
-        print(f"[WhatsApp] Baileys démarré (max {env['WHATSAPP_MAX_USERS']} comptes, contrôle via le bot principal).")
+        ready = False
+        for _ in range(20):
+            if WHATSAPP_PROCESS.poll() is not None:
+                break
+            try:
+                req = urllib.request.Request(f"http://127.0.0.1:{WHATSAPP_CONTROL_PORT}/health")
+                with urllib.request.urlopen(req, timeout=1) as response:
+                    ready = response.status == 200
+                if ready:
+                    break
+            except Exception:
+                time.sleep(0.5)
+        if not ready:
+            code = WHATSAPP_PROCESS.poll()
+            WHATSAPP_START_ERROR = f"Le service Baileys ne répond pas après son lancement (code processus : {code}). Consulte les lignes [WhatsApp] juste au-dessus."
+            print(f"[WhatsApp] {WHATSAPP_START_ERROR}", flush=True)
+            if WHATSAPP_PROCESS.poll() is None:
+                WHATSAPP_PROCESS.terminate()
+            WHATSAPP_PROCESS = None
+            WHATSAPP_CONTROL_SECRET = None
+            return
+        print(f"[WhatsApp] Baileys prêt (max {env['WHATSAPP_MAX_USERS']} comptes, contrôle via le bot principal).", flush=True)
     except Exception as exc:
+        WHATSAPP_START_ERROR = f"Démarrage impossible : {type(exc).__name__}: {exc}"
         WHATSAPP_PROCESS = None
         WHATSAPP_CONTROL_SECRET = None
-        print(f"[WhatsApp] Démarrage impossible : {type(exc).__name__}: {exc}")
+        print(f"[WhatsApp] {WHATSAPP_START_ERROR}", flush=True)
 
 def stop_whatsapp_service():
     global WHATSAPP_PROCESS
@@ -131,7 +167,8 @@ def stop_whatsapp_service():
 
 async def whatsapp_control(action, user_id, phone=None):
     if not WHATSAPP_PROCESS or WHATSAPP_PROCESS.poll() is not None or not WHATSAPP_CONTROL_SECRET:
-        raise RuntimeError("Le service Baileys n'est pas démarré. Vérifie Node.js 20+ dans la console.")
+        detail = WHATSAPP_START_ERROR or "Le processus Baileys s'est arrêté. Consulte les dernières lignes [WhatsApp] de la console."
+        raise RuntimeError("Le service Baileys n'est pas prêt. " + detail)
     payload = {"userId": str(user_id)}
     if phone:
         payload["phone"] = phone
@@ -143,7 +180,7 @@ async def whatsapp_control(action, user_id, phone=None):
     )
     def call():
         try:
-            with urllib.request.urlopen(request, timeout=12) as response:
+            with urllib.request.urlopen(request, timeout=45) as response:
                 return json.loads(response.read().decode("utf-8"))
         except urllib.error.HTTPError as exc:
             detail = exc.read().decode("utf-8", errors="replace")
