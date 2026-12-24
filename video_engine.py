@@ -16,10 +16,13 @@ class VideoEngine:
         self.height = int(height)
         self.fps = int(fps)
         self.zoom = float(zoom)
-        # Give zoompan extra source pixels so its centered crop can move
-        # smoothly instead of rounding against an input exactly the output size.
-        self.motion_width = max(900, round(self.width * 1.25))
-        self.motion_height = max(1600, round(self.height * 1.25))
+        # Oversample the zoom source: zoompan rounds its crop coordinates to
+        # source pixels. A denser source makes each one-pixel step much smaller
+        # in the final 720x1280 frame, reducing visible micro-jitter.
+        self.motion_width = max(1080, round(self.width * 1.5))
+        self.motion_height = max(1920, round(self.height * 1.5))
+        self.motion_output_width = max(self.width, round(self.width * 1.25))
+        self.motion_output_height = max(self.height, round(self.height * 1.25))
 
     def prepare_image(self, source, index):
         """Create a small RGB JPEG to cap FFmpeg's input memory use."""
@@ -84,7 +87,8 @@ class VideoEngine:
             "force_original_aspect_ratio=increase:flags=bilinear,"
             f"crop={self.motion_width}:{self.motion_height},setsar=1,"
             f"zoompan=z='{zoom_expr}':x='{x_expr}':y='{y_expr}':"
-            f"d=1:s={self.width}x{self.height}:fps={self.fps},"
+            f"d=1:s={self.motion_output_width}x{self.motion_output_height}:fps={self.fps},"
+            f"scale={self.width}:{self.height}:flags=lanczos,"
             "setsar=1,format=yuv420p"
         )
         return [
