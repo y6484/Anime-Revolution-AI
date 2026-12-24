@@ -684,7 +684,7 @@ async def dashboard_action(update, context):
         "dash_media": media_count, "dash_edit": edit_menu,
         "dash_pdf": create_manga_pdf, "dash_quality": quality_menu,
         "dash_projects": projects, "dash_reset": reset,
-        "dash_version": version, "dash_help": help_cmd
+        "dash_version": version, "dash_help": help_cmd, "dash_whatsapp": whatsapp_menu
     }
     fn = routes.get(action)
     if fn:
