@@ -102,3 +102,28 @@ Utilise uniquement des images, vidéos et musiques que tu as le droit d'utiliser
 
 ### Durée et narration V5
 La narration vise environ 20 à 30 mots par image (plafond de 900 mots pour 30 images), afin de produire un récit plus développé. La durée réelle dépend du débit de la voix, du nombre d'images et de la capacité de l'hébergeur. La limite technique par défaut reste 600 secondes.
+
+
+## Module WhatsApp — même serveur, bot distinct
+
+Le module WhatsApp fonctionne à côté du bot Telegram de récapitulatif. Il est lancé par bot.py si Node.js 20+, npm et le token de gestion sont disponibles. Les deux bots Telegram doivent utiliser des tokens différents.
+
+### Variables KELVHOST
+
+- WHATSAPP_TG_TOKEN : token d’un deuxième bot Telegram créé avec @BotFather. Ne réutilise pas TELEGRAM_BOT_TOKEN.
+- WHATSAPP_MAX_USERS : limite de 1 à 10 comptes (défaut 10).
+- DATA_DIR doit être persistant : les sessions WhatsApp sont conservées dans DATA_DIR/whatsapp/sessions.
+
+### Connexion d’un utilisateur
+
+1. Ouvrir le bot de gestion WhatsApp et envoyer /start.
+2. Lire l’avertissement puis envoyer /accept.
+3. Envoyer /connect 223XXXXXXXX avec son propre numéro international, sans +.
+4. Entrer le code dans WhatsApp > Appareils connectés > Connecter avec le numéro.
+5. Envoyer .menu depuis son propre compte WhatsApp. /stop déconnecte et efface la session.
+
+Chaque utilisateur Telegram possède une session distincte. Le nombre de comptes est limité à 10. Seuls les messages envoyés depuis le compte propriétaire sont interprétés. Relier un compte donne au serveur un accès technique à ce compte et à ses messages : chaque personne doit relier uniquement son propre compte après avoir accepté l’avertissement. Ne partagez jamais le code de liaison. Des restrictions WhatsApp sont possibles.
+
+### Runtime KELVHOST
+
+Le runtime Python actuellement utilisé sur KELVHOST peut ne pas contenir Node.js. Dans ce cas, le bot Telegram continue seul et le journal indique que WhatsApp est désactivé. Il faut alors activer un runtime ou une image disposant de Python 3.11+ et Node.js 20+ ensemble. Le Dockerfile du dépôt installe les deux. Le code ne peut pas ajouter Node.js système à un conteneur Pterodactyl déjà démarré.

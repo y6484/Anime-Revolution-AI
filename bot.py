@@ -6,6 +6,7 @@ import os
 import shutil
 import sqlite3
 import subprocess
+import signal
 import tempfile
 import urllib.error
 import urllib.request
@@ -31,6 +32,58 @@ DEFAULT_QUALITY = os.getenv("DEFAULT_QUALITY", "720")
 VOICE_MALE = os.getenv("TTS_VOICE_MALE", "fr-FR-HenriNeural")
 VOICE_FEMALE = os.getenv("TTS_VOICE_FEMALE", "fr-FR-DeniseNeural")
 DATA.mkdir(parents=True, exist_ok=True)
+
+WHATSAPP_PROCESS = None
+
+def start_whatsapp_service():
+    """Start the WhatsApp manager separately; never reuse the main Telegram token."""
+    global WHATSAPP_PROCESS
+    manager_token = os.getenv("WHATSAPP_TG_TOKEN") or os.getenv("TG_TOKEN")
+    if not manager_token:
+        print("[WhatsApp] Désactivé : configure WHATSAPP_TG_TOKEN avec un deuxième token Telegram.")
+        return
+    node, npm = shutil.which("node"), shutil.which("npm")
+    if not node or not npm:
+        print("[WhatsApp] Node.js 20+ et npm introuvables. Le bot Telegram continue seul.")
+        return
+    app_dir = Path(__file__).resolve().parent / "whatsapp"
+    required = ("telegram.js", "commands.js", "send.js", "package.json")
+    if not all((app_dir / name).is_file() for name in required):
+        print("[WhatsApp] Fichiers du module incomplets ; module non démarré.")
+        return
+    if not (app_dir / "node_modules" / "@whiskeysockets" / "baileys").exists():
+        print("[WhatsApp] Installation initiale des dépendances npm…")
+        try:
+            subprocess.run([npm, "install", "--omit=dev", "--no-audit", "--no-fund"],
+                           cwd=str(app_dir), check=True, timeout=300)
+        except Exception as exc:
+            print(f"[WhatsApp] Installation impossible : {type(exc).__name__}: {exc}")
+            return
+    sessions_dir = DATA / "whatsapp" / "sessions"
+    sessions_dir.mkdir(parents=True, exist_ok=True)
+    env = os.environ.copy()
+    env["TG_TOKEN"] = manager_token
+    env["MAX_USERS"] = str(min(10, max(1, int(env.get("WHATSAPP_MAX_USERS", "10")))))
+    env["WHATSAPP_SESSIONS_DIR"] = str(sessions_dir)
+    try:
+        WHATSAPP_PROCESS = subprocess.Popen([node, "telegram.js"], cwd=str(app_dir), env=env)
+        print(f"[WhatsApp] Gestionnaire démarré (limite : {env['MAX_USERS']} comptes).")
+    except Exception as exc:
+        WHATSAPP_PROCESS = None
+        print(f"[WhatsApp] Démarrage impossible : {type(exc).__name__}: {exc}")
+
+def stop_whatsapp_service():
+    global WHATSAPP_PROCESS
+    proc = WHATSAPP_PROCESS
+    WHATSAPP_PROCESS = None
+    if proc and proc.poll() is None:
+        try:
+            proc.terminate()
+            proc.wait(timeout=10)
+        except Exception:
+            try: proc.kill()
+            except Exception: pass
+
 (DB := DATA / "projects.sqlite3").touch(exist_ok=True)
 SESSIONS = {}
 ACTIVE_JOBS = set()
@@ -1005,6 +1058,7 @@ async def post_init(app):
 def main():
     if not TOKEN:
         raise SystemExit("TELEGRAM_BOT_TOKEN manquant dans les variables d'environnement.")
+    start_whatsapp_service()
     for binary in ("ffmpeg","ffprobe"):
         if shutil.which(binary) is None:
             raise SystemExit(f"{binary} introuvable : installe FFmpeg sur l'hébergement.")
@@ -1056,6 +1110,7 @@ def main():
     try:
         app.run_polling(drop_pending_updates=True)
     finally:
+        stop_whatsapp_service()
         if not loop.is_closed():
             loop.close()
 
