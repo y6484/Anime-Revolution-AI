@@ -130,27 +130,30 @@ async def main_menu(update, context):
 async def help_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await reply(update, "CATALOGUE : /catalogue Nom, /ajouter 1, /favoris. Sources officielles et métadonnées ; aucun téléchargement non autorisé de pages.\nRÉCAP MANGA : /manga Nom, /continue Nom, /series, /video.\nSTUDIO ANIMATION : /animation puis décris ton histoire ; le bot crée localement une vidéo illustrée verticale d'environ 15 secondes. C'est un motion-comic 2D, pas une vraie vidéo 3D. Aucun quota Gemini vidéo.\n\nAutres commandes : /ia, /texte, /creer, /edit, /pdf, /qualite, /voix, /musique, /medias, /projets, /reset, /version.")
 
-async def catalogue_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Search work metadata; chapter media is never scraped or downloaded."""
+async def _run_catalogue_search(update, context, title):
     from catalogue import service as catalogue
-    title = " ".join(context.args).strip()
-    if not title:
-        context.user_data["awaiting_catalogue_query"] = True
-        await reply(update, "🔎 Écris le titre à rechercher : Black Clover, Solo Leveling, Tower of God…")
-        return
     status = await update.effective_message.reply_text("🔎 Recherche dans le catalogue…")
     try:
         results = await asyncio.to_thread(catalogue.search, title)
         context.user_data["catalogue_last_results"] = results
         message = catalogue.format_results(results)
         if results:
-            message += "\n\n<b>Sources officielles à vérifier :</b>"
+            message += "\\n\\n<b>Sources officielles à vérifier :</b>"
             for label, url in catalogue.official_search_links(title):
-                message += f'\n<a href="{url}">{label}</a>'
-            message += "\n\nPour ajouter un titre à tes favoris : /ajouter 1"
+                message += f'\\n<a href="{url}">{label}</a>'
+            message += "\\n\\nPour ajouter un titre à tes favoris : /ajouter 1"
         await status.edit_text(message, parse_mode="HTML", disable_web_page_preview=True)
     except Exception as exc:
         await status.edit_text("❌ Recherche impossible : " + str(exc)[:350])
+
+async def catalogue_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Search work metadata; chapter media is never scraped or downloaded."""
+    title = " ".join(context.args).strip()
+    if not title:
+        context.user_data["awaiting_catalogue_query"] = True
+        await reply(update, "🔎 Écris le titre à rechercher : Black Clover, Solo Leveling, Tower of God…")
+        return
+    await _run_catalogue_search(update, context, title)
 
 async def catalogue_add_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     from catalogue import service as catalogue
@@ -429,8 +432,7 @@ async def receive_text(update, context):
     text = (update.message.text or "").strip()
     if context.user_data.get("awaiting_catalogue_query"):
         context.user_data["awaiting_catalogue_query"] = False
-        context.args = text.split()
-        await catalogue_command(update, context)
+        await _run_catalogue_search(update, context, text)
         return
     if context.user_data.get("awaiting_animation_prompt"):
         context.user_data["awaiting_animation_prompt"] = False
