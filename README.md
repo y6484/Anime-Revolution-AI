@@ -104,26 +104,26 @@ Utilise uniquement des images, vidéos et musiques que tu as le droit d'utiliser
 La narration vise environ 20 à 30 mots par image (plafond de 900 mots pour 30 images), afin de produire un récit plus développé. La durée réelle dépend du débit de la voix, du nombre d'images et de la capacité de l'hébergeur. La limite technique par défaut reste 600 secondes.
 
 
-## Module WhatsApp — même serveur, bot distinct
+## Module WhatsApp — Baileys dans le bot Telegram existant
 
-Le module WhatsApp fonctionne à côté du bot Telegram de récapitulatif. Il est lancé par bot.py si Node.js 20+, npm et le token de gestion sont disponibles. Les deux bots Telegram doivent utiliser des tokens différents.
+Le module WhatsApp utilise **Baileys** (connexion de type WhatsApp Web), pas l’API WhatsApp Cloud. La gestion se fait depuis le même bot Telegram Anime Révolution : aucun deuxième bot Telegram ni deuxième token Telegram n’est nécessaire. Le processus Node.js ne fait pas de polling Telegram ; il utilise le token principal uniquement pour envoyer les codes et les notifications.
 
-### Variables KELVHOST
+### Prérequis hébergement
 
-- WHATSAPP_TG_TOKEN : token d’un deuxième bot Telegram créé avec @BotFather. Ne réutilise pas TELEGRAM_BOT_TOKEN.
-- WHATSAPP_MAX_USERS : limite de 1 à 10 comptes (défaut 10).
-- DATA_DIR doit être persistant : les sessions WhatsApp sont conservées dans DATA_DIR/whatsapp/sessions.
+- Node.js 20+ et npm doivent être disponibles dans le même environnement que Python.
+- Le Dockerfile du dépôt installe Node.js 20. Sur un panel Pterodactyl utilisant une image Python qui n'inclut pas Node.js, le module WhatsApp restera désactivé tant que l'image/runtime n'est pas remplacé.
+- `WHATSAPP_MAX_USERS` : limite de 1 à 10 comptes (défaut 10).
+- `DATA_DIR` doit être persistant : les sessions sont conservées dans `DATA_DIR/whatsapp/sessions`.
+- Les dépendances Baileys sont installées automatiquement au premier démarrage.
 
-### Connexion d’un utilisateur
+### Connexion depuis le bot Telegram principal
 
-1. Ouvrir le bot de gestion WhatsApp et envoyer /start.
-2. Lire l’avertissement puis envoyer /accept.
-3. Envoyer /connect 223XXXXXXXX avec son propre numéro international, sans +.
-4. Entrer le code dans WhatsApp > Appareils connectés > Connecter avec le numéro.
-5. Envoyer .menu depuis son propre compte WhatsApp. /stop déconnecte et efface la session.
+1. Ouvrir le bot Anime Révolution et appuyer sur **📱 WHATSAPP**, ou envoyer `/whatsapp`.
+2. Lire l'avertissement puis envoyer `/wa_accept`.
+3. Envoyer `/wa_connect 223XXXXXXXX` avec son propre numéro international, sans le signe `+`.
+4. Le code de liaison arrive dans le même chat Telegram. Le saisir dans WhatsApp > Appareils connectés > Connecter avec le numéro.
+5. Envoyer `.menu` depuis son propre compte WhatsApp.
+6. `/wa_status` vérifie la connexion ; `/wa_stop` déconnecte et efface la session.
 
-Chaque utilisateur Telegram possède une session distincte. Le nombre de comptes est limité à 10. Seuls les messages envoyés depuis le compte propriétaire sont interprétés. Relier un compte donne au serveur un accès technique à ce compte et à ses messages : chaque personne doit relier uniquement son propre compte après avoir accepté l’avertissement. Ne partagez jamais le code de liaison. Des restrictions WhatsApp sont possibles.
+Chaque utilisateur Telegram possède une session WhatsApp distincte. Seuls les messages envoyés depuis le compte WhatsApp propriétaire sont interprétés comme commandes. Le serveur obtient un accès technique au compte lié et à ses messages : chaque personne doit relier uniquement son propre compte, après avoir accepté l'avertissement. Ne partagez jamais le code de liaison. Des restrictions WhatsApp sont possibles.
 
-### Runtime KELVHOST
-
-Le runtime Python actuellement utilisé sur KELVHOST peut ne pas contenir Node.js. Dans ce cas, le bot Telegram continue seul et le journal indique que WhatsApp est désactivé. Il faut alors activer un runtime ou une image disposant de Python 3.11+ et Node.js 20+ ensemble. Le Dockerfile du dépôt installe les deux. Le code ne peut pas ajouter Node.js système à un conteneur Pterodactyl déjà démarré.
