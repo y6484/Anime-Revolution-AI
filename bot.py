@@ -8,6 +8,7 @@ import sqlite3
 import subprocess
 import signal
 import tempfile
+import time
 import tarfile
 import platform
 import urllib.error
@@ -121,7 +122,7 @@ def start_whatsapp_service():
     env["TELEGRAM_BOT_TOKEN"] = TOKEN
     env["WHATSAPP_CONTROL_SECRET"] = WHATSAPP_CONTROL_SECRET
     env["WHATSAPP_CONTROL_PORT"] = str(WHATSAPP_CONTROL_PORT)
-    env["WHATSAPP_MAX_USERS"] = str(min(10, max(1, int(env.get("WHATSAPP_MAX_USERS", "10")))))
+    env["WHATSAPP_MAX_USERS"] = str(min(3, max(1, int(env.get("WHATSAPP_MAX_USERS", "3")))))
     env["WHATSAPP_SESSIONS_DIR"] = str(sessions_dir)
     try:
         WHATSAPP_PROCESS = subprocess.Popen([node, "telegram.js"], cwd=str(app_dir), env=env)
