@@ -222,7 +222,7 @@ async def catalogue_reading_command(update: Update, context: ContextTypes.DEFAUL
     lines = ["📖 MES LECTURES"]
     for index, (work_id, title, chapter, updated_at) in enumerate(rows, 1):
         lines.append(f"{index}. {title} — chapitre {chapter or 'non renseigné'}")
-    await reply(update, "\\n\\n".join(lines))
+    await reply(update, "\n\n".join(lines))
 
 async def create_manga_pdf(update, context):
     s = session(update.effective_user.id)
