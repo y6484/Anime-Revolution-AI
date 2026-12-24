@@ -35,8 +35,8 @@ def _font(size, bold=False):
 
 
 def _story_beats(prompt):
-    clean = re.sub(r"\\s+", " ", prompt).strip()
-    pieces = [p.strip(" .!?;,:—-") for p in re.split(r"(?<=[.!?])\\s+|\\s*;\\s*", clean) if p.strip()]
+    clean = re.sub(r"\s+", " ", prompt).strip()
+    pieces = [p.strip(" .!?;,:—-") for p in re.split(r"(?<=[.!?])\s+|\s*;\s*", clean) if p.strip()]
     if len(pieces) >= 4:
         return pieces[:4]
     words = clean.split()
