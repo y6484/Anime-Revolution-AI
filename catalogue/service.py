@@ -113,7 +113,28 @@ def search(title, limit=8):
         raise ValueError("Écris au moins deux caractères pour rechercher un titre.")
     if len(title) > 80:
         raise ValueError("Le titre est trop long (80 caractères maximum).")
-    return [normalize(item) for item in _request_anilist(title)[:limit]]
+
+    results = [normalize(item) for item in _request_anilist(title)]
+    wanted = re.sub(r"[^a-z0-9]+", "", title.casefold())
+
+    def rank(work):
+        candidates = [work.get("title", ""), work.get("native_title", "")]
+        exact = any(
+            re.sub(r"[^a-z0-9]+", "", candidate.casefold()) == wanted
+            for candidate in candidates if candidate
+        )
+        fmt = str(work.get("format", "")).upper()
+        # Put the main serialized manga ahead of prototypes, novels and spin-offs.
+        format_rank = {
+            "MANGA": 0,
+            "ONE_SHOT": 2,
+            "NOVEL": 3,
+        }.get(fmt, 4)
+        return (0 if exact else 1, format_rank,
+                0 if work.get("origin") == "JP" else 1)
+
+    results.sort(key=rank)
+    return results[:max(1, min(int(limit), 8))]
 
 def save_favourite(db_path, user_id, work):
     init(db_path)
