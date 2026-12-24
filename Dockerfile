@@ -4,7 +4,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
 WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
-COPY bot.py supabase_backend.py series_engine.py video_engine.py .
+COPY bot.py supabase_backend.py series_engine.py video_engine.py animation_engine.py .
 RUN mkdir -p /app/data
 VOLUME ["/app/data"]
 CMD ["python", "bot.py"]
