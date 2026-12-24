@@ -4,7 +4,8 @@ Cette première version est un **catalogue de métadonnées**, pas un agrégateu
 
 - Recherche de titres manga/manhwa via AniList GraphQL.
 - Sauvegarde des favoris dans la base SQLite existante.
-- Liens de recherche vers les plateformes officielles MANGA Plus, WEBTOON et Tapas.
+- Classification par origine : manga japonais (JP), manhwa/webtoon coréen (KR), ou œuvre d’autre origine.
+- Liens officiels adaptés au type : MANGA Plus pour les mangas japonais ; WEBTOON et Tapas pour les manhwas/webtoons coréens.
 - Aucun scraping de lecteur, contournement de paywall ou téléchargement automatique de pages.
 - Les liens de plateformes sont des portes d'entrée : la présence et la disponibilité d'un titre doivent être vérifiées sur le site officiel.
 - AniList fournit des métadonnées et n'accorde pas les droits de reproduction des pages/couvertures.
