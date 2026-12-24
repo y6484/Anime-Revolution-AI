@@ -139,7 +139,8 @@ async def _run_catalogue_search(update, context, title):
         message = catalogue.format_results(results)
         if results:
             message += "\n\n<b>Sources officielles à vérifier :</b>"
-            for label, url in catalogue.official_search_links(title):
+            media_type = results[0].get("media_type", "") if results else ""
+            for label, url in catalogue.official_search_links(title, media_type):
                 message += f'\n<a href="{url}">{label}</a>'
             message += "\n\nPour ajouter un titre à tes favoris : /ajouter 1"
         await status.edit_text(message, parse_mode="HTML", disable_web_page_preview=True)
