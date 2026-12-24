@@ -62,10 +62,28 @@ def session(uid):
     if uid not in SESSIONS:
         folder = DATA / "users" / str(uid)
         folder.mkdir(parents=True, exist_ok=True)
-        SESSIONS[uid] = {"folder": folder, "photos": [], "videos": [], "music": None,
-                         "script": "", "voice": "male", "quality": DEFAULT_QUALITY,
-                         "edit": {"brightness": 0, "contrast": 1, "saturation": 1}}
+        # Recharger les médias locaux après un redémarrage du processus.
+        photos = sorted(folder.glob("photo_*.jpg"))
+        videos = sorted(
+            p for p in folder.glob("video_*")
+            if p.suffix.lower() in {".mp4", ".mov", ".mkv", ".webm"}
+        )
+        music_file = folder / "background_audio"
+        script_file = folder / "narration.txt"
+        SESSIONS[uid] = {
+            "folder": folder, "photos": photos, "videos": videos,
+            "music": music_file if music_file.is_file() else None,
+            "script": script_file.read_text(encoding="utf-8") if script_file.is_file() else "",
+            "voice": "male", "quality": DEFAULT_QUALITY,
+            "edit": {"brightness": 0, "contrast": 1, "saturation": 1}
+        }
     return SESSIONS[uid]
+
+
+def persist_script(s):
+    """Keep the narration available after a bot restart."""
+    script_file = s["folder"] / "narration.txt"
+    script_file.write_text(s.get("script", ""), encoding="utf-8")
 
 def run(*args):
     return subprocess.run(args, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
@@ -120,8 +138,8 @@ async def build_manga_pdf(update, context, title):
     if not pages:
         await reply(update, "Aucune page image trouvée. Envoie tes pages puis relance /pdf.")
         return
-    if uid in ACTIVE_JOBS:
-        await reply(update, "⏳ Une autre création est déjà en cours. Attends sa fin.")
+    if ACTIVE_JOBS:
+        await reply(update, "⏳ Une création est déjà en cours sur le serveur. Attends sa fin.")
         return
     ACTIVE_JOBS.add(uid)
     status = await update.effective_message.reply_text("📚 Préparation de ton chapitre PDF…")
@@ -183,6 +201,7 @@ async def set_script(update, context):
         await reply(update, f"Texte trop long (maximum {MAX_SCRIPT} caractères).")
         return
     s["script"] = text
+    persist_script(s)
     context.user_data["awaiting_script"] = False
     context.user_data["custom_script"] = True
     await reply(update, "✅ Narration enregistrée.")
@@ -194,11 +213,7 @@ async def series_request(update, context, request_text, force_continue=False):
         await reply(update, "La V4 nécessite GEMINI_API_KEY pour le récit et les illustrations.")
         return
     s = session(uid)
-    if not s["photos"]:
-        await reply(update, "📸 Envoie d'abord les pages du manga dans l'ordre, puis écris : Crée un récap de [nom du manga]. Les pages serviront de références pour illustrer les personnages et les scènes.")
-        return
     raw = (request_text or "").strip()
-    wants_continue = force_continue or bool(re.search(r"\b(continue|continuer|reprends|reprendre)\b", raw, re.I))
     title = re.sub(r"(?i)^\s*(crée|cree|fais|faire|commence|démarre|demarre|continue|continuer|reprends|reprendre)\s+(un\s+)?(manga\s+)?(récapitulatif|recapitulatif|récap|recap|vidéo|video)?\s*(de|du|sur)?\s*", "", raw).strip(" .,:;!?")
     title = re.sub(r"(?i)^manga\s+", "", title).strip()
     if not title or title.lower() in {"dernier", "mon dernier manga"}:
@@ -209,6 +224,17 @@ async def series_request(update, context, request_text, force_continue=False):
         title = saved["title"]
     wants_continue = force_continue or bool(re.search(r"\b(continue|continuer|reprends|reprendre)\b", raw, re.I))
     previous = series_engine.get_series(DB, uid, title)
+    # Pour une série déjà commencée, réutiliser les illustrations de la dernière partie
+    # si les pages originales ne sont plus présentes dans la session.
+    if not s["photos"] and previous:
+        series_root = s["folder"] / "series" / series_engine.key_for(title)
+        previous_dir = series_root / f"part_{previous['part']:03d}"
+        saved_refs = sorted(previous_dir.glob("scene_*.png")) if previous_dir.is_dir() else []
+        if saved_refs:
+            s["photos"] = saved_refs
+    if not s["photos"]:
+        await reply(update, "📸 Envoie d'abord les pages du manga dans l'ordre. Pour une série déjà commencée, les illustrations de la dernière partie seront réutilisées automatiquement.")
+        return
     next_part = (previous["part"] + 1) if previous else 1
     checkpoint = previous["checkpoint"] if previous else ""
     status = await update.effective_message.reply_text(
@@ -228,6 +254,7 @@ async def series_request(update, context, request_text, force_continue=False):
             generated.append(path)
         s["photos"] = generated
         s["script"] = segment["narration"]
+        persist_script(s)
         s["series_pending"] = {"title":title,"part":next_part,"checkpoint":segment["checkpoint"],
                                "old_photos":old_photos,"old_script":old_script}
         await status.edit_text(f"🎞️ Illustrations prêtes. Montage de {title}, partie {next_part}…")
@@ -270,7 +297,9 @@ async def receive_text(update, context):
         if len(text) > MAX_SCRIPT:
             await reply(update, "Narration trop longue.")
             return
-        session(update.effective_user.id)["script"] = text
+        current_session = session(update.effective_user.id)
+        current_session["script"] = text
+        persist_script(current_session)
         context.user_data["awaiting_script"] = False
         context.user_data["custom_script"] = True
         await reply(update, "✅ Narration enregistrée.")
@@ -412,6 +441,7 @@ async def ai_script(update, context, automatic=False, create_after=False):
         if result is None:
             raise RuntimeError("Gemini n'a pas renvoyé de réponse après plusieurs tentatives.")
         s["script"] = result["candidates"][0]["content"]["parts"][0]["text"].strip()[:MAX_SCRIPT]
+        persist_script(s)
         if create_after:
             await status.edit_text("✅ Narration créée. Préparation de la voix et du montage…")
             await create_video(update, context)
@@ -617,8 +647,8 @@ def duration(path):
 async def create_video(update, context):
     uid = update.effective_user.id
     s = session(uid)
-    if uid in ACTIVE_JOBS:
-        await reply(update, "⏳ Une création est déjà en cours pour ton compte.")
+    if ACTIVE_JOBS:
+        await reply(update, "⏳ Une création est déjà en cours sur le serveur. Attends sa fin.")
         return
     if not s["photos"] and not s["videos"]:
         await reply(update, "Envoie des photos ou une vidéo avant de créer.")
@@ -728,6 +758,7 @@ async def create_video(update, context):
             series_engine.save_series(DB, uid, pending_series["title"], pending_series["part"], pending_series["checkpoint"])
             s["photos"] = pending_series["old_photos"]
             s["script"] = pending_series["old_script"]
+            persist_script(s)
 
         if final.stat().st_size > 49 * 1024 * 1024:
             await status.edit_text("Vidéo créée, mais trop volumineuse pour l'envoi Telegram. Elle est enregistrée dans tes projets sur le serveur.")
@@ -743,7 +774,7 @@ async def create_video(update, context):
             with final.open("rb") as video_file:
                 await update.effective_message.reply_video(
                     video_file, supports_streaming=True, caption="🎬 Anime Révolution AI V5",
-                    read_timeout=180, write_timeout=900, connect_timeout=60, pool_timeout=60
+                    read_timeout=300, write_timeout=1800, connect_timeout=60, pool_timeout=90
                 )
         except Exception as upload_error:
             print(
@@ -761,6 +792,7 @@ async def create_video(update, context):
         if pending_series:
             s["photos"] = pending_series.get("old_photos", [])
             s["script"] = pending_series.get("old_script", "")
+            persist_script(s)
         print(f"[VIDEO] Échec à l’étape {stage}: {type(e).__name__}: {e}", flush=True)
         if status is not None:
             try:
@@ -808,8 +840,8 @@ async def select_edit_action(update, context):
         return
     vf, tag, af = specs[choice]
     uid = update.effective_user.id
-    if uid in ACTIVE_JOBS:
-        await reply(update, "Un traitement est déjà en cours.")
+    if ACTIVE_JOBS:
+        await reply(update, "Un traitement est déjà en cours sur le serveur.")
         return
     ACTIVE_JOBS.add(uid)
     status = await update.effective_message.reply_text("⏳ Modification vidéo en cours…")
@@ -840,7 +872,7 @@ async def trim_video(update, context, value):
         await reply(update, "Valeurs invalides. Exemple : 5 32")
         return
     uid = update.effective_user.id
-    if uid in ACTIVE_JOBS: await reply(update, "Un traitement est déjà en cours."); return
+    if ACTIVE_JOBS: await reply(update, "Un traitement est déjà en cours sur le serveur."); return
     ACTIVE_JOBS.add(uid)
     status = await update.effective_message.reply_text("✂️ Découpage en cours…")
     out = s["folder"] / "video_decoupee.mp4"
@@ -938,7 +970,7 @@ def main():
     # On garde un délai normal pour le polling et un délai long pour les médias.
     telegram_request = HTTPXRequest(
         connection_pool_size=8, connect_timeout=30, read_timeout=180,
-        write_timeout=600, media_write_timeout=600, pool_timeout=30
+        write_timeout=1800, media_write_timeout=1800, pool_timeout=60
     )
     polling_request = HTTPXRequest(
         connection_pool_size=2, connect_timeout=30, read_timeout=60,
