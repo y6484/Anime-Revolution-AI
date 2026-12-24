@@ -228,3 +228,13 @@ def format_results(results):
             f'Disponibilité officielle : non vérifiée'
         )
     return "\\n".join(lines)
+
+
+def list_progress(db_path, user_id):
+    init(db_path)
+    with sqlite3.connect(db_path) as con:
+        return con.execute(
+            """SELECT anilist_id,title,last_chapter,updated_at
+               FROM catalogue_progress WHERE user_id=? ORDER BY updated_at DESC""",
+            (int(user_id),)
+        ).fetchall()
