@@ -253,7 +253,7 @@ async def dashboard(update, context):
     await update.effective_message.reply_text("🌐 ANIME RÉVOLUTION AI — DASHBOARD\nChoisis une fonctionnalité :", reply_markup=KEYBOARD)
 
 async def help_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await reply(update, "V5 : « Crée un récap de Black Clover », puis « Continue Black Clover ». Chaque manga possède sa propre progression. /series affiche ta bibliothèque.\n\nAutres commandes : /manga Nom, /continue Nom, /series, /video, /ia, /texte, /creer, /edit, /pdf, /qualite, /voix, /musique, /medias, /projets, /reset, /version. Les illustrations générées sont originales.")
+    await reply(update, "V5 : « Crée un récap de Black Clover », puis « Continue Black Clover ». Chaque manga possède sa propre progression. /series affiche ta bibliothèque.\n\nAutres commandes : /manga Nom, /continue Nom, /series, /video, /ia, /texte, /creer, /edit, /pdf, /qualite, /voix, /musique, /medias, /projets, /reset, /version. Les illustrations générées sont originales.\n\nWhatsApp Baileys : /whatsapp, /wa_accept, /wa_connect, /wa_status, /wa_stop.")
 
 async def create_manga_pdf(update, context):
     s = session(update.effective_user.id)
