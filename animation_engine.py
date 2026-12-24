@@ -1,93 +1,183 @@
-"""Gemini Omni video generation for Anime Révolution AI.
+"""Local motion-comic renderer for Anime Révolution AI.
 
-Uses the Gemini Interactions REST API so the bot does not need a Node runtime
-or an additional Python SDK. The API returns inline MP4 data in model_output.
+This is a free, offline fallback: it turns a French story prompt into a short
+illustrated 2D motion-comic using Pillow and FFmpeg. It does NOT generate
+photorealistic or true 3D character animation.
 """
-import base64
-import json
-import urllib.error
-import urllib.request
+import math
+import re
+import shutil
+import subprocess
+import textwrap
 from pathlib import Path
 
-API_URL = "https://generativelanguage.googleapis.com/v1beta/interactions"
-MODEL = "gemini-omni-1.2-flash"
+from PIL import Image, ImageDraw, ImageFont
+
+WIDTH, HEIGHT, FPS = 360, 640, 15
+SCENE_SECONDS = 3.75
+BG_TOP = (24, 34, 66)
+BG_BOTTOM = (82, 62, 112)
+CHAR_COLORS = [(244, 177, 91), (116, 190, 214), (188, 145, 207)]
 
 
-def generate_video(api_key: str, story_prompt: str, output_path: Path) -> Path:
-    """Generate one original 15-second vertical 3D animated clip."""
-    prompt = (
-        "Create an original, polished 3D animated short film, not a slideshow. "
-        "Vertical smartphone video, portrait 9:16, cinematic game-quality 3D "
-        "characters with expressive faces, detailed environment, believable "
-        "body movement, natural physics, smooth stable camera work and several "
-        "clear cinematic shot changes. Preserve each character's appearance "
-        "throughout the clip. Tell a simple coherent story based on this brief: "
-        + story_prompt.strip()
-        + ". Use French spoken dialogue and synchronized natural sound where "
-        "appropriate. Keep the scene family-friendly. Use original characters "
-        "and locations. No subtitles, no captions, no watermark, no logos, "
-        "no creator marks, no black bars."
+def _font(size, bold=False):
+    candidates = (
+        ["/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+         "/usr/share/fonts/truetype/liberation2/LiberationSans-Bold.ttf"]
+        if bold else
+        ["/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+         "/usr/share/fonts/truetype/liberation2/LiberationSans-Regular.ttf"]
     )
-    payload = {
-        "model": MODEL,
-        "input": prompt,
-        "response_format": {
-            "type": "video",
-            "duration": "15s",
-            "resolution": "720p",
-            "aspect_ratio": "9:16"
-        }
-    }
-    request = urllib.request.Request(
-        API_URL,
-        data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
-        headers={
-            "Content-Type": "application/json",
-            "x-goog-api-key": api_key
-        },
-        method="POST"
-    )
-    try:
-        with urllib.request.urlopen(request, timeout=900) as response:
-            result = json.loads(response.read().decode("utf-8"))
-    except urllib.error.HTTPError as exc:
-        raw = exc.read().decode("utf-8", errors="replace")
-        try:
-            detail = json.loads(raw).get("error", {}).get("message", raw)
-        except Exception:
-            detail = raw
-        raise RuntimeError(f"Gemini vidéo HTTP {exc.code}: {str(detail)[:500]}") from exc
-    except Exception as exc:
-        raise RuntimeError(f"Connexion au service vidéo impossible : {exc}") from exc
+    for candidate in candidates:
+        if Path(candidate).is_file():
+            return ImageFont.truetype(candidate, size)
+    return ImageFont.load_default()
 
-    video_data = None
-    for step in result.get("steps", []):
-        if step.get("type") != "model_output":
-            continue
-        for item in step.get("content", []):
-            if item.get("type") == "video" and item.get("data"):
-                video_data = item["data"]
-                break
-        if video_data:
-            break
 
-    # Some SDK-shaped responses expose this convenience field.
-    if not video_data:
-        video_data = (result.get("output_video") or {}).get("data")
-    if not video_data:
-        status = result.get("status", "inconnu")
-        raise RuntimeError(
-            f"Le service n'a pas renvoyé de MP4 (état : {status}). "
-            "Vérifie l'accès au modèle et les quotas de la clé Gemini."
-        )
+def _story_beats(prompt):
+    clean = re.sub(r"\\s+", " ", prompt).strip()
+    pieces = [p.strip(" .!?;,:—-") for p in re.split(r"(?<=[.!?])\\s+|\\s*;\\s*", clean) if p.strip()]
+    if len(pieces) >= 4:
+        return pieces[:4]
+    words = clean.split()
+    if not words:
+        return ["Une nouvelle aventure commence."]
+    chunks = []
+    for i in range(4):
+        a = round(i * len(words) / 4)
+        b = round((i + 1) * len(words) / 4)
+        chunks.append(" ".join(words[a:b]) or words[min(i, len(words)-1)])
+    return chunks
 
-    try:
-        video_bytes = base64.b64decode(video_data, validate=True)
-    except Exception as exc:
-        raise RuntimeError("Le MP4 reçu est illisible ou incomplet.") from exc
-    if len(video_bytes) < 100_000:
-        raise RuntimeError("Le MP4 généré est trop petit ou incomplet.")
+
+def _gradient():
+    image = Image.new("RGB", (WIDTH, HEIGHT))
+    pixels = image.load()
+    for y in range(HEIGHT):
+        t = y / max(1, HEIGHT - 1)
+        color = tuple(round(BG_TOP[c] * (1-t) + BG_BOTTOM[c] * t) for c in range(3))
+        for x in range(WIDTH):
+            pixels[x, y] = color
+    return image
+
+
+def _wrap(draw, text, font, max_width):
+    words, lines, current = text.split(), [], ""
+    for word in words:
+        candidate = (current + " " + word).strip()
+        if draw.textbbox((0, 0), candidate, font=font)[2] <= max_width:
+            current = candidate
+        else:
+            if current:
+                lines.append(current)
+            current = word
+    if current:
+        lines.append(current)
+    return lines[:4]
+
+
+def _draw_character(draw, x, y, color, scale=1.0, facing=1):
+    head = int(25 * scale)
+    body_w, body_h = int(42 * scale), int(70 * scale)
+    draw.ellipse((x-head, y-head*2, x+head, y), fill=(245, 205, 165), outline=(30, 28, 48), width=2)
+    # Hair and eyes make the simple avatar readable at phone size.
+    draw.pieslice((x-head, y-head*2-3, x+head, y+head//2), 180, 360, fill=(42, 32, 39))
+    eye_x = x + (8 * facing * scale)
+    draw.ellipse((int(eye_x-3), int(y-head), int(eye_x+3), int(y-head+6)), fill=(25, 25, 35))
+    draw.rounded_rectangle((x-body_w//2, y+3, x+body_w//2, y+body_h), radius=12, fill=color, outline=(25, 25, 45), width=2)
+    draw.line((x-body_w//3, y+body_h, x-body_w//2, y+body_h+35), fill=(25, 25, 45), width=7)
+    draw.line((x+body_w//3, y+body_h, x+body_w//2, y+body_h+35), fill=(25, 25, 45), width=7)
+
+
+def _render_scene(path, index, caption, prompt):
+    image = _gradient()
+    draw = ImageDraw.Draw(image)
+    title_font, body_font = _font(19, True), _font(15)
+    small_font = _font(12, True)
+
+    # A lightweight classroom-like set; the story text remains the main cue.
+    draw.rectangle((18, 105, 342, 360), fill=(42, 52, 83), outline=(147, 155, 194), width=3)
+    draw.rectangle((35, 125, 325, 285), fill=(68, 100, 125), outline=(190, 194, 212), width=3)
+    draw.line((180, 125, 180, 285), fill=(190, 194, 212), width=3)
+    draw.line((35, 205, 325, 205), fill=(190, 194, 212), width=3)
+    draw.rectangle((0, 420, WIDTH, HEIGHT), fill=(37, 31, 57))
+    draw.polygon([(0, 420), (WIDTH, 420), (WIDTH, 460), (0, 460)], fill=(72, 57, 79))
+
+    # Desk silhouettes.
+    for dx in (45, 180, 300):
+        draw.rounded_rectangle((dx-34, 390, dx+34, 410), radius=5, fill=(125, 83, 64))
+        draw.line((dx-24, 410, dx-30, 465), fill=(34, 28, 43), width=5)
+        draw.line((dx+24, 410, dx+30, 465), fill=(34, 28, 43), width=5)
+
+    positions = [95, 180, 265] if index != 1 else [180, 265]
+    for j, x in enumerate(positions):
+        _draw_character(draw, x + (index % 2) * (j - 1) * 4, 350, CHAR_COLORS[(j + index) % len(CHAR_COLORS)], 0.82 if j else 0.9, 1 if j % 2 == 0 else -1)
+
+    # New student spotlight in the opening beat.
+    if index == 0:
+        draw.ellipse((125, 250, 235, 365), outline=(255, 219, 130), width=4)
+    elif index == 3:
+        draw.ellipse((130, 260, 230, 370), outline=(141, 220, 195), width=4)
+
+    draw.rounded_rectangle((14, 18, 346, 88), radius=14, fill=(14, 18, 38), outline=(255, 255, 255), width=1)
+    draw.text((28, 31), f"SCÈNE {index + 1}/4", font=small_font, fill=(255, 215, 140))
+    draw.text((28, 52), "ANIME RÉVOLUTION", font=title_font, fill=(255, 255, 255))
+
+    draw.rounded_rectangle((14, 485, 346, 620), radius=16, fill=(12, 15, 32), outline=(154, 153, 190), width=2)
+    lines = _wrap(draw, caption, body_font, 292)
+    y = 505
+    for line in lines:
+        draw.text((30, y), line, font=body_font, fill=(255, 255, 255))
+        y += 25
+    draw.text((30, 595), "HISTOIRE ILLUSTRÉE • FORMAT VERTICAL", font=small_font, fill=(190, 196, 220))
+    image.save(path, "PNG", optimize=True)
+
+
+def generate_video(story_prompt: str, output_path: Path) -> Path:
+    """Render a 15-second 2D motion-comic locally; no API key or cloud quota."""
+    prompt = (story_prompt or "").strip()
+    if not prompt:
+        raise ValueError("Le scénario est vide.")
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        raise RuntimeError("FFmpeg est absent du serveur. Installe-le puis redémarre le bot.")
+
     output_path = Path(output_path)
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    output_path.write_bytes(video_bytes)
+    work = output_path.parent / (output_path.stem + "_frames")
+    work.mkdir(parents=True, exist_ok=True)
+    beats = _story_beats(prompt)
+    images = []
+    for index, beat in enumerate(beats):
+        frame = work / f"scene_{index+1:02d}.png"
+        _render_scene(frame, index, beat, prompt)
+        images.append(frame)
+
+    # One still per scene, smooth centered zoom only; low memory settings suit 2 GB hosting.
+    command = [ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-threads", "1"]
+    for frame in images:
+        command += ["-loop", "1", "-t", str(SCENE_SECONDS), "-i", str(frame)]
+    filters = []
+    for i in range(len(images)):
+        filters.append(
+            f"[{i}:v]scale=720:1280:force_original_aspect_ratio=increase,"
+            f"crop=720:1280,zoompan=z='min(1.0+0.10*on/({round(SCENE_SECONDS*FPS)}),1.10)':"
+            "x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':"
+            f"d=1:s=360x640:fps={FPS},trim=duration={SCENE_SECONDS},"
+            f"setpts=PTS-STARTPTS,setsar=1[v{i}]"
+        )
+    filters.append("".join(f"[v{i}]" for i in range(len(images))) + f"concat=n={len(images)}:v=1:a=0,format=yuv420p[v]")
+    command += ["-filter_complex", ";".join(filters), "-map", "[v]", "-an",
+                "-t", "15", "-r", str(FPS), "-c:v", "libx264", "-preset", "ultrafast",
+                "-threads:v", "1", "-crf", "29", "-pix_fmt", "yuv420p",
+                "-movflags", "+faststart", str(output_path)]
+    try:
+        result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=240, check=False)
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError("Le rendu local a dépassé 4 minutes. Réessaie avec un scénario plus court.") from exc
+    if result.returncode != 0:
+        detail = result.stderr.decode("utf-8", errors="replace")[-900:]
+        raise RuntimeError("FFmpeg n'a pas terminé le rendu : " + (detail or f"code {result.returncode}"))
+    if not output_path.is_file() or output_path.stat().st_size < 20_000:
+        raise RuntimeError("Le rendu local n'a pas produit de MP4 valide.")
     return output_path
