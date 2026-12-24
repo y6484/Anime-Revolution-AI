@@ -236,7 +236,7 @@ async def whatsapp_status(update, context):
             message = "✅ WhatsApp connecté pour le numéro " + str(result.get("phone")) + "."
         else:
             message = "⏳ Session en cours de connexion pour " + str(result.get("phone")) + ". Attends le code envoyé ici."
-        message += f"\nComptes utilisés : {result.get('activeCount', 0)}/{result.get('maximum', 10)}."
+        message += f"\nComptes utilisés : {result.get('activeCount', 0)}/{result.get('maximum', 3)}."
         await reply(update, message)
     except Exception as exc:
         await reply(update, "❌ " + str(exc))
