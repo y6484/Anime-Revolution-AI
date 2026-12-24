@@ -464,7 +464,8 @@ async def receive_text(update, context):
         await series_request(update, context, text, True)
         return
     actions = {
-        "🤖 ANALYSE IA": ai_script, "✍️ NARRATION": set_script,\n        "📚 MES MANGAS": series_list_command, "🔎 CATALOGUE MANGA": catalogue_command, "⭐ MES FAVORIS": catalogue_favourites_command, "➕ PLUS": more_menu, "⬅️ MENU PRINCIPAL": main_menu,
+        "🤖 ANALYSE IA": ai_script, "✍️ NARRATION": set_script,
+        "📚 MES MANGAS": series_list_command, "🔎 CATALOGUE MANGA": catalogue_command, "⭐ MES FAVORIS": catalogue_favourites_command, "➕ PLUS": more_menu, "⬅️ MENU PRINCIPAL": main_menu,
         "🎙️ VOIX": voice_menu, "🎵 MUSIQUE": music_menu,
         "📸 MES MÉDIAS": media_count, "🎬 CRÉER VIDÉO": video_command,
         "📖 CRÉER MANGA PDF": create_manga_pdf,
