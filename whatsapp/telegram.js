@@ -1,27 +1,40 @@
 const fs = require('fs')
 const path = require('path')
+const http = require('http')
 const C = require('./commands')
 const send = require('./send')
-const TOKEN = process.env.TG_TOKEN
-const MAX = Math.min(10, Math.max(1, Number(process.env.MAX_USERS || 10)))
+
+const TOKEN = process.env.TELEGRAM_BOT_TOKEN
+const SECRET = process.env.WHATSAPP_CONTROL_SECRET
+const PORT = Number(process.env.WHATSAPP_CONTROL_PORT || 8765)
+const MAX = Math.min(10, Math.max(1, Number(process.env.WHATSAPP_MAX_USERS || 10)))
 const DIR = process.env.WHATSAPP_SESSIONS_DIR || path.join(__dirname, 'sessions')
-if (!TOKEN) { console.error('[WhatsApp] TG_TOKEN manquant (token distinct obligatoire).'); process.exit(1) }
-fs.mkdirSync(DIR, { recursive: true })
+
+if (!TOKEN || !SECRET) {
+  console.error('[WhatsApp] TELEGRAM_BOT_TOKEN ou secret de contrôle manquant.')
+  process.exit(1)
+}
+fs.mkdirSync(DIR, {recursive:true})
 const live = new Map()
-const accepted = new Set()
+
 const tg = async (method, data) => {
-  const r = await fetch('https://api.telegram.org/bot' + TOKEN + '/' + method, {
-    method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(data)
+  const response = await fetch('https://api.telegram.org/bot' + TOKEN + '/' + method, {
+    method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(data)
   })
-  const result = await r.json()
-  if (!result.ok) throw new Error(result.description || 'Telegram API error')
+  const result = await response.json()
+  if (!result.ok) throw new Error(result.description || 'Telegram send error')
   return result
 }
-const say = (id, text) => tg('sendMessage', {chat_id:id, text}).catch(e => console.error('[WhatsApp/TG]', e.message))
+const say = (id, text) => tg('sendMessage', {chat_id:id, text}).catch(e => console.error('[WhatsApp Telegram]', e.message))
 const authPath = (id, phone) => path.join(DIR, id + '_' + phone)
-const wipe = (id, phone) => { live.delete(id); fs.rmSync(authPath(id, phone), {recursive:true, force:true}) }
+const wipe = (id, phone) => {
+  const entry = live.get(id)
+  if (entry?.phone === phone) live.delete(id)
+  fs.rmSync(authPath(id, phone), {recursive:true, force:true})
+}
 
 async function connect(id, phone, entry = {phone}) {
+  if (live.has(id) && live.get(id) !== entry) throw new Error('Une session existe déjà pour cet utilisateur.')
   live.set(id, entry)
   const b = await import('@whiskeysockets/baileys')
   const makeWASocket = b.default?.default || b.default || b.makeWASocket
@@ -30,7 +43,9 @@ async function connect(id, phone, entry = {phone}) {
   if (entry.stopped) return
   const sock = makeWASocket({auth:state, version, logger:require('pino')({level:'silent'})})
   entry.sock = sock
+  entry.connected = false
   sock.ev.on('creds.update', saveCreds)
+
   let asked = false
   sock.ev.on('connection.update', async ({connection, lastDisconnect, qr}) => {
     if (entry.stopped) return
@@ -38,22 +53,33 @@ async function connect(id, phone, entry = {phone}) {
       asked = true
       try {
         const code = await sock.requestPairingCode(phone)
-        say(id, 'Code de liaison : ' + code + '\n\nWhatsApp > Appareils connectés > Connecter avec le numéro.\nNe partage jamais ce code.')
-      } catch (e) { console.error('[WhatsApp pairing]', e.message); say(id, 'Code impossible à créer. Tape /stop puis réessaie.') }
+        await say(id,
+          '🔐 Code de liaison WhatsApp : ' + code +
+          '\n\nSur WhatsApp : Appareils connectés → Connecter un appareil → Connecter avec le numéro de téléphone.' +
+          '\n\nNe partage jamais ce code.')
+      } catch (e) {
+        console.error('[WhatsApp pairing]', e.message)
+        await say(id, 'Impossible de générer le code de liaison. Vérifie le numéro puis réessaie avec /wa_stop et /wa_connect.')
+      }
     }
-    if (connection === 'open') say(id, 'WhatsApp connecté ✅ Envoie .menu depuis TON compte. /stop pour déconnecter.')
+    if (connection === 'open') {
+      entry.connected = true
+      await say(id, '✅ WhatsApp est connecté ! Envoie .menu depuis TON compte WhatsApp pour voir les commandes. /wa_stop déconnecte.')
+    }
     if (connection === 'close') {
+      entry.connected = false
       const status = lastDisconnect?.error?.output?.statusCode
       if (status === b.DisconnectReason.loggedOut ||
           (!state.creds.registered && status !== b.DisconnectReason.restartRequired)) {
         wipe(id, phone)
-        say(id, 'Session fermée. Tape /accept puis /connect pour recommencer.')
+        await say(id, 'La session WhatsApp est fermée. Relance /whatsapp puis /wa_connect pour reconnecter.')
       } else {
         setTimeout(() => !entry.stopped && live.get(id) === entry &&
-          connect(id, phone, entry).catch(console.error), 3000)
+          connect(id, phone, entry).catch(e => console.error('[WhatsApp reconnect]', e.message)), 3000)
       }
     }
   })
+
   sock.ev.on('messages.upsert', async ({messages, type}) => {
     if (type !== 'notify') return
     for (const m of messages) {
@@ -67,7 +93,10 @@ async function connect(id, phone, entry = {phone}) {
       const jid = m.key.remoteJid
       try {
         const info = msg.extendedTextMessage?.contextInfo || {}
-        const ctx = {sock, jid, text:rest.join(' '), targets:info.mentionedJid?.length ? info.mentionedJid : info.participant ? [info.participant] : []}
+        const ctx = {
+          sock, jid, text:rest.join(' '),
+          targets:info.mentionedJid?.length ? info.mentionedJid : info.participant ? [info.participant] : []
+        }
         if (C[name].cat === 'Groupe') {
           if (!jid.endsWith('@g.us')) continue
           ctx.meta = await sock.groupMetadata(jid)
@@ -80,59 +109,86 @@ async function connect(id, phone, entry = {phone}) {
   })
 }
 
-async function handle(message) {
-  if (message.chat?.type !== 'private') return
-  const id = String(message.from.id)
-  const [cmd, ...rest] = (message.text || '').trim().split(/\s+/)
+async function handleControl(req, res) {
+  if (req.headers['x-wa-secret'] !== SECRET) {
+    res.writeHead(403); return res.end('forbidden')
+  }
+  let body = ''
+  for await (const chunk of req) {
+    body += chunk
+    if (body.length > 8192) { res.writeHead(413); return res.end('too large') }
+  }
+  let data = {}
+  try { data = body ? JSON.parse(body) : {} } catch {
+    res.writeHead(400); return res.end(JSON.stringify({error:'JSON invalide'}))
+  }
+  const id = String(data.userId || '')
+  if (!/^\d{1,24}$/.test(id)) {
+    res.writeHead(400); return res.end(JSON.stringify({error:'Identifiant Telegram invalide'}))
+  }
   const current = live.get(id)
-  if (cmd === '/start') return say(id,
-    '👑 EMPEREUR — CONNEXION WHATSAPP\n\n' +
-    '1. Lis l’avertissement.\n2. Tape /accept si tu acceptes.\n3. Tape /connect 223XXXXXXXX avec TON numéro.\n' +
-    '/stop : déconnecter et effacer ta session.\n\n' +
-    '⚠️ La liaison donne au serveur un accès technique à ton compte et à tes messages. ' +
-    'Ne relie que ton propre compte, avec ton accord. Des restrictions WhatsApp sont possibles.')
-  if (cmd === '/accept') {
-    accepted.add(id)
-    return say(id, 'Accord enregistré pour cette conversation. Tu peux taper /connect 223XXXXXXXX.')
+
+  if (req.url === '/connect' && req.method === 'POST') {
+    const phone = String(data.phone || '').replace(/\D/g, '')
+    if (phone.length < 8 || phone.length > 15) {
+      res.writeHead(400); return res.end(JSON.stringify({error:'Numéro international invalide'}))
+    }
+    if (current) {
+      res.writeHead(409); return res.end(JSON.stringify({error:'Une session est déjà active. Utilise /wa_status ou /wa_stop.'}))
+    }
+    if (live.size >= MAX) {
+      res.writeHead(429); return res.end(JSON.stringify({error:'Limite de comptes atteinte : ' + MAX}))
+    }
+    if ([...live.values()].some(item => item.phone === phone)) {
+      res.writeHead(409); return res.end(JSON.stringify({error:'Ce numéro est déjà associé à un compte.'}))
+    }
+    try {
+      await connect(id, phone)
+      res.writeHead(202, {'Content-Type':'application/json'})
+      return res.end(JSON.stringify({ok:true, message:'Demande lancée. Le code sera envoyé dans ce chat Telegram.'}))
+    } catch (e) {
+      wipe(id, phone)
+      res.writeHead(500, {'Content-Type':'application/json'})
+      return res.end(JSON.stringify({error:e.message}))
+    }
   }
-  if (cmd === '/connect') {
-    if (!accepted.has(id)) return say(id, 'Lis d’abord /start puis tape /accept.')
-    const phone = rest.join('').replace(/\D/g, '')
-    if (phone.length < 8 || phone.length > 15) return say(id, 'Exemple : /connect 223XXXXXXXX')
-    if (current) return say(id, 'Tu as déjà une session. Tape /stop d’abord.')
-    if (live.size >= MAX) return say(id, 'Service complet : ' + MAX + ' comptes maximum.')
-    if ([...live.values()].some(v => v.phone === phone)) return say(id, 'Ce numéro est déjà utilisé.')
-    say(id, 'Préparation du code de liaison…')
-    return connect(id, phone).catch(e => {
-      console.error('[WhatsApp connect]', e.message); wipe(id, phone); say(id, 'Connexion impossible. Vérifie le numéro et réessaie.')
-    })
-  }
-  if (cmd === '/stop') {
-    if (!current) return say(id, 'Aucune session active.')
+
+  if (req.url === '/stop' && req.method === 'POST') {
+    if (!current) {
+      res.writeHead(404); return res.end(JSON.stringify({error:'Aucune session active.'}))
+    }
     current.stopped = true
     try { await current.sock?.logout() } catch {}
     wipe(id, current.phone)
-    return say(id, 'Déconnecté et session effacée ✅ Vérifie aussi Appareils connectés dans WhatsApp.')
+    res.writeHead(200, {'Content-Type':'application/json'})
+    return res.end(JSON.stringify({ok:true, message:'Session effacée.'}))
   }
+
+  if (req.url === '/status' && req.method === 'POST') {
+    res.writeHead(200, {'Content-Type':'application/json'})
+    return res.end(JSON.stringify({
+      active:!!current, connected:!!current?.connected,
+      phone:current?.phone || null, maximum:MAX, activeCount:live.size
+    }))
+  }
+
+  res.writeHead(404); res.end('not found')
 }
+
+http.createServer((req, res) => {
+  handleControl(req, res).catch(e => {
+    console.error('[WhatsApp control]', e)
+    if (!res.headersSent) res.writeHead(500)
+    res.end(JSON.stringify({error:'Erreur interne du gestionnaire WhatsApp'}))
+  })
+}).listen(PORT, '127.0.0.1', () => {
+  console.log('[WhatsApp] Service Baileys prêt sur 127.0.0.1:' + PORT + ' (max ' + MAX + ')')
+})
 
 ;(async () => {
   const folders = fs.readdirSync(DIR).filter(x => /^\d+_\d{8,15}$/.test(x)).slice(0, MAX)
   for (const folder of folders) {
     const [id, phone] = folder.split('_')
     connect(id, phone).catch(e => console.error('[WhatsApp restore]', e.message))
-  }
-  let offset = 0
-  for (;;) {
-    try {
-      const r = await tg('getUpdates', {offset, timeout:30, allowed_updates:['message']})
-      for (const u of r.result) {
-        offset = u.update_id + 1
-        if (u.message) handle(u.message).catch(e => console.error('[WhatsApp manager]', e.message))
-      }
-    } catch (e) {
-      console.error('[WhatsApp polling]', e.message)
-      await new Promise(resolve => setTimeout(resolve, 5000))
-    }
   }
 })()
