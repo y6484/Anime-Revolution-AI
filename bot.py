@@ -1,4 +1,5 @@
 import asyncio
+import atexit
 import base64
 import json
 import re
@@ -1002,9 +1003,63 @@ async def post_init(app):
     ]
     await app.bot.set_my_commands([BotCommand(name, description) for name, description in commands])
 
+WHATSAPP_PROCESS = None
+
+def start_whatsapp_service():
+    """Start the separate multi-user WhatsApp manager when configured."""
+    global WHATSAPP_PROCESS
+    manager = Path(__file__).resolve().parent / "whatsapp"
+    token = os.getenv("TG_TOKEN", "").strip()
+    if not token:
+        print("[WHATSAPP] Service non lancé : ajoute TG_TOKEN (token du bot Telegram de gestion).")
+        return
+    node = shutil.which("node")
+    npm = shutil.which("npm")
+    if not node or not npm:
+        print("[WHATSAPP] Service non lancé : Node.js et npm sont requis sur cet hébergement.")
+        return
+    package = manager / "package.json"
+    if not package.is_file():
+        print("[WHATSAPP] package.json introuvable; service désactivé.")
+        return
+    modules = manager / "node_modules"
+    if not modules.is_dir():
+        print("[WHATSAPP] Installation initiale des dépendances Baileys…")
+        try:
+            subprocess.run(
+                [npm, "install", "--omit=dev", "--no-audit", "--no-fund"],
+                cwd=str(manager), check=True, timeout=300
+            )
+        except Exception as exc:
+            print(f"[WHATSAPP] Installation impossible : {type(exc).__name__}: {exc}")
+            return
+    env = os.environ.copy()
+    env["WHATSAPP_SESSIONS_DIR"] = str(DATA / "whatsapp" / "sessions")
+    env["MAX_USERS"] = str(max(1, min(10, int(env.get("MAX_USERS", "10")))))
+    (DATA / "whatsapp" / "sessions").mkdir(parents=True, exist_ok=True)
+    try:
+        WHATSAPP_PROCESS = subprocess.Popen(
+            [node, "telegram.js"], cwd=str(manager), env=env
+        )
+        print(f"[WHATSAPP] Gestion multi-comptes lancée (maximum {env['MAX_USERS']} comptes).")
+        atexit.register(stop_whatsapp_service)
+    except Exception as exc:
+        print(f"[WHATSAPP] Démarrage impossible : {type(exc).__name__}: {exc}")
+
+def stop_whatsapp_service():
+    global WHATSAPP_PROCESS
+    if WHATSAPP_PROCESS and WHATSAPP_PROCESS.poll() is None:
+        WHATSAPP_PROCESS.terminate()
+        try:
+            WHATSAPP_PROCESS.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            WHATSAPP_PROCESS.kill()
+    WHATSAPP_PROCESS = None
+
 def main():
     if not TOKEN:
         raise SystemExit("TELEGRAM_BOT_TOKEN manquant dans les variables d'environnement.")
+    start_whatsapp_service()
     for binary in ("ffmpeg","ffprobe"):
         if shutil.which(binary) is None:
             raise SystemExit(f"{binary} introuvable : installe FFmpeg sur l'hébergement.")
