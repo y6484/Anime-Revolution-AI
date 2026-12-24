@@ -112,3 +112,19 @@ La narration vise environ 20 à 30 mots par image (plafond de 900 mots pour 30 i
 - La génération vidéo nécessite que la clé `GEMINI_API_KEY` ait accès au modèle vidéo et aux quotas correspondants. Elle peut être soumise aux limites et à la facturation du compte Google ; le code ne garantit pas un accès gratuit.
 - Un clip 3D généré est limité à environ 15 secondes par demande. Les clips peuvent être rejetés ou indisponibles selon l'accès au modèle, les quotas et les filtres de contenu.
 - La génération consomme le service distant ; le serveur 2 Go ne fait que recevoir, enregistrer et envoyer le MP4. Un test réel sur l'hébergement reste nécessaire.
+
+
+## Catalogue V4 — recherche de mangas et manhwas
+
+Le bouton **🔎 CATALOGUE MANGA** et les commandes `/catalogue <titre>`, `/ajouter 1` et `/favoris` permettent de rechercher des œuvres dans AniList et de conserver des favoris par utilisateur.
+
+Le catalogue classe les œuvres par origine lorsqu'elle est connue et affiche une fiche de métadonnées. Il propose aussi des liens de recherche vers les plateformes officielles MANGA Plus, WEBTOON et Tapas.
+
+**Limites à connaître :**
+- AniList est ici une source de métadonnées, pas une bibliothèque de chapitres.
+- La présence d'un manga dans les résultats ne signifie pas que ses chapitres sont disponibles au Mali, en français ou gratuitement.
+- Les plateformes officielles sont ouvertes via leurs propres pages. Cette version ne télécharge pas les pages de chapitres et ne contourne aucune connexion, restriction ou protection.
+- Les favoris sont stockés dans la base SQLite située sous `DATA_DIR`.
+- La progression actuelle du moteur de récapitulatif et les fichiers `series_engine.py` / `video_engine.py` ne sont pas modifiés par le catalogue.
+
+Cette première livraison active la recherche de métadonnées et les liens officiels. L'import automatique de chapitres n'est possible que pour une plateforme offrant une API documentée et un droit d'accès explicite ; aucun connecteur de téléchargement de chapitres n'est activé dans cette version.
