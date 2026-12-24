@@ -102,3 +102,13 @@ Utilise uniquement des images, vidéos et musiques que tu as le droit d'utiliser
 
 ### Durée et narration V5
 La narration vise environ 20 à 30 mots par image (plafond de 900 mots pour 30 images), afin de produire un récit plus développé. La durée réelle dépend du débit de la voix, du nombre d'images et de la capacité de l'hébergeur. La limite technique par défaut reste 600 secondes.
+
+
+## V5.1 — Studio Animation 3D
+- Commande `/animation` ou bouton `STUDIO ANIMATION 3D` dans le tableau de bord.
+- L'utilisateur décrit une histoire originale en français ; le bot demande un clip 3D vertical de 15 secondes en 720p (9:16), avec audio généré par Gemini Omni.
+- Génération via l'API Gemini Interactions (`gemini-omni-1.2-flash`) et enregistrement MP4 dans le dossier utilisateur ; copie de sortie vers Supabase si configuré.
+- Le récap manga multi-séries, sa progression SQLite, les illustrations et le montage photo existants restent inchangés.
+- La génération vidéo nécessite que la clé `GEMINI_API_KEY` ait accès au modèle vidéo et aux quotas correspondants. Elle peut être soumise aux limites et à la facturation du compte Google ; le code ne garantit pas un accès gratuit.
+- Un clip 3D généré est limité à environ 15 secondes par demande. Les clips peuvent être rejetés ou indisponibles selon l'accès au modèle, les quotas et les filtres de contenu.
+- La génération consomme le service distant ; le serveur 2 Go ne fait que recevoir, enregistrer et envoyer le MP4. Un test réel sur l'hébergement reste nécessaire.
