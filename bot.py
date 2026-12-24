@@ -13,7 +13,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from telegram import BotCommand, ReplyKeyboardMarkup, Update, InlineKeyboardMarkup, InlineKeyboardButton
+from telegram import BotCommand, ReplyKeyboardMarkup, ReplyKeyboardRemove, Update, InlineKeyboardMarkup, InlineKeyboardButton
 from telegram.ext import Application, CommandHandler, ContextTypes, MessageHandler, CallbackQueryHandler, filters
 from telegram.request import HTTPXRequest
 import supabase_backend as cloud
@@ -107,6 +107,8 @@ async def reply(update, text):
     await update.effective_message.reply_text(text)
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    # Remove any old persistent reply keyboard left by previous bot versions.
+    await update.effective_message.reply_text("Menu mis à jour.", reply_markup=ReplyKeyboardRemove())
     await update.effective_message.reply_text(
         "🎬 ANIME RÉVOLUTION AI\n\nBienvenue ! Choisis une fonction ci-dessous. Pour un récap, écris simplement : « Crée un récap de Black Clover ». Tes mangas sauvegardés sont accessibles dans MES MANGAS.",
         reply_markup=KEYBOARD
