@@ -30,10 +30,15 @@ class CatalogueTests(unittest.TestCase):
             self.assertEqual(len(service.list_favourites(db, 100)), 1)
             self.assertEqual(service.list_favourites(db, 200), [])
 
-    def test_official_links_are_search_links(self):
-        links = service.official_search_links("Black Clover")
-        self.assertTrue(links)
-        self.assertTrue(all(url.startswith("https://") for _, url in links))
+    def test_official_links_match_work_type(self):
+        manga = service.official_search_links("Black Clover", "manga")
+        manhwa = service.official_search_links("Solo Leveling", "manhwa/webtoon")
+        self.assertEqual([label for label, _ in manga], ["Ouvrir MANGA Plus (mangas)"])
+        self.assertEqual(
+            [label for label, _ in manhwa],
+            ["Ouvrir WEBTOON (webtoons/manhwas)", "Ouvrir Tapas (comics/manhwas)"]
+        )
+        self.assertTrue(all(url.startswith("https://") for _, url in manga + manhwa))
 
 
 if __name__ == "__main__":
