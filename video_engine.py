@@ -6,7 +6,7 @@ manga pages with Pillow before FFmpeg decodes them.
 import asyncio
 from pathlib import Path
 
-from PIL import Image
+from PIL import Image, ImageEnhance, ImageOps
 
 
 class VideoEngine:
@@ -30,10 +30,16 @@ class VideoEngine:
         prepared = self.work_dir / f"prepared_{index:03d}.jpg"
         try:
             with Image.open(source) as image:
-                # Downsample before RGB conversion to reduce peak RAM on large pages.
-                image.thumbnail((self.motion_width, self.motion_height), Image.Resampling.BILINEAR)
-                image = image.convert("RGB")
-                image.save(prepared, "JPEG", quality=84, optimize=False)
+                # Réduire l'image avant les corrections pour limiter la mémoire.
+                image.thumbnail((self.motion_width, self.motion_height), Image.Resampling.LANCZOS)
+                image = ImageOps.exif_transpose(image).convert("RGB")
+                # Améliorations automatiques douces pour préserver les traits du dessin.
+                image = ImageOps.autocontrast(image, cutoff=0.8)
+                image = ImageEnhance.Brightness(image).enhance(1.025)
+                image = ImageEnhance.Contrast(image).enhance(1.045)
+                image = ImageEnhance.Color(image).enhance(1.035)
+                image = ImageEnhance.Sharpness(image).enhance(1.08)
+                image.save(prepared, "JPEG", quality=88, optimize=False)
             return prepared
         except Exception:
             # Keep compatibility with unusual formats Pillow cannot decode.
