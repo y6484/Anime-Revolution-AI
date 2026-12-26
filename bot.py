@@ -412,7 +412,29 @@ async def ai_script(update, context, automatic=False, create_after=False):
     status = await update.effective_message.reply_text("🤖 Analyse IA en cours…")
     target_min_words = max(100, min(600, len(images) * 20))
     target_max_words = max(160, min(900, len(images) * 30))
-    parts = [{"text": f"Tu es le scénariste-narrateur d'une excellente chaîne YouTube de résumés d'anime et de manga. Les images sont des scènes/cases successives dans leur ordre d'envoi. Tu dois reconstruire et raconter le fil de l'histoire, pas commenter les images.\n\nOBJECTIF : produire une narration française captivante, claire et facile à suivre, comme un vrai récit raconté par un narrateur humain.\n- Identifie d'abord mentalement qui agit, ce que chaque personnage cherche à faire, ce qui l'en empêche et ce qui change ensuite.\n- Raconte les actions et leurs conséquences dans le bon ordre. Fais comprendre les enjeux et les liens de cause à effet, sans transformer le texte en liste de scènes.\n- Utilise des transitions naturelles (« Mais la situation bascule… », « C'est alors que… », « Pourtant… ») seulement lorsqu'elles correspondent réellement à l'histoire.\n- Donne du rythme : phrases courtes pour les moments tendus, phrases plus développées pour expliquer le contexte. Évite les répétitions et les phrases vagues.\n- Ne décris jamais l'image : pas de « on voit », « sur cette image », ni de description des vêtements, couleurs, cadrages, expressions ou décors.\n- Utilise les bulles comme indices pour comprendre l'histoire, mais ne recopie pas les dialogues.\n- N'invente aucun nom, pouvoir, événement, intention ou relation. Si les images ne permettent pas de comprendre un détail, reste neutre plutôt que d'inventer.\n- Démarre directement par une accroche liée à l'événement important. Termine sur une conséquence ou un suspense réellement présent dans les scènes.\n- Écris entre {target_min_words} et {target_max_words} mots en français naturel (environ 10 à 16 mots par image). Raconte les actions et leurs conséquences dans l’ordre, avec des transitions naturelles. Retourne uniquement la narration, sans titre, puces, notes ni commentaire." }]
+    parts = [{"text": f"""Tu es un analyste visuel de manga/manhwa et un scénariste-narrateur professionnel.
+Les images jointes sont des cases ou pages successives, dans leur ordre de lecture.
+
+MISSION — COMPRENDRE LES SCÈNES PAR L'IMAGE :
+1. Analyse chaque image même si elle ne contient aucun texte, aucune bulle ou aucun dialogue.
+2. Repère les personnages récurrents grâce à leurs caractéristiques visuelles. Ne donne un nom que s'il est confirmé.
+3. Identifie les actions réellement visibles : gestes, déplacements, affrontements, esquives, réactions, arrivées, départs et changements de situation.
+4. Reconstitue la continuité entre les cases : qui agit, dans quel ordre, sur qui ou quoi, et quelles conséquences sont montrées.
+5. Les bulles et effets sonores sont des indices complémentaires, jamais la seule source. Une case silencieuse doit aussi être analysée visuellement.
+6. Sépare les faits des hypothèses. N'invente aucun nom, pouvoir, événement, intention ou lien. Si un détail est incertain, reste neutre.
+7. Utilise toutes les images dans l'ordre, sans sauter les transitions ni mélanger les personnages.
+
+NARRATION :
+- Raconte une histoire fluide et captivante, pas une liste de cases ni une description d'images.
+- Explique les actions, leurs conséquences et les enjeux avec des transitions naturelles.
+- Ne recopie pas les dialogues. Ne dis jamais « on voit » ou « sur cette image ».
+- Ne remplis pas le récit avec des descriptions de vêtements, couleurs, cadrages ou décors.
+- Commence par une accroche liée à un événement réellement présent et termine sur une conséquence ou un suspense soutenu par les images.
+- Français naturel, sans répétitions ni commentaire méta sur la narration, la vidéo ou l'IA.
+- Écris entre {target_min_words} et {target_max_words} mots.
+- Retourne uniquement la narration, sans titre, puces, analyse interne ni commentaire.
+
+Effectue mentalement une lecture visuelle complète de toutes les images avant d'écrire. Ne te limite jamais aux bulles."""}]
     for index, path in enumerate(images[:MAX_PHOTOS], 1):
         raw = await asyncio.to_thread(path.read_bytes)
         parts.append({"text": f"Image {index}, dans l'ordre d'envoi :" })
