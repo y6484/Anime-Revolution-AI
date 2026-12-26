@@ -481,7 +481,7 @@ ScaledBorderAndShadow: yes
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Default,DejaVu Sans,48,&H000000FF,&H00FFFFFF,&H00000000,&HA0000000,-1,0,0,0,100,100,0,0,1,4.5,2,2,42,42,285,1
+Style: Default,DejaVu Sans,32,&H000000FF,&H00FFFFFF,&H00000000,&HA0000000,-1,0,0,0,100,100,0,0,1,2.5,1,2,34,34,90,1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
@@ -694,7 +694,7 @@ async def create_video(update, context):
         clips = []
         # Moteur de montage dédié : préparation des images + encodage FFmpeg léger.
         target_w, target_h = (720,1280) if s["quality"] == "720" else (1080,1920)
-        engine = video_engine.VideoEngine(work, width=target_w, height=target_h, fps=24, zoom=0.06)
+        engine = video_engine.VideoEngine(work, width=target_w, height=target_h, fps=24, zoom=0.0)
         media = s["photos"] + s["videos"]
         # Contrôler tous les fichiers avant de générer les clips : un MP4 sans
         # index moov (upload interrompu) ne doit plus faire échouer tout le rendu.
