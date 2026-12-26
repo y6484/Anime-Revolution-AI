@@ -694,7 +694,7 @@ async def create_video(update, context):
         clips = []
         # Moteur de montage dédié : préparation des images + encodage FFmpeg léger.
         target_w, target_h = (720,1280) if s["quality"] == "720" else (1080,1920)
-        engine = video_engine.VideoEngine(work, width=target_w, height=target_h, fps=24, zoom=0.0)
+        engine = video_engine.VideoEngine(work, width=target_w, height=target_h, fps=30, zoom=0.10)
         media = s["photos"] + s["videos"]
         # Contrôler tous les fichiers avant de générer les clips : un MP4 sans
         # index moov (upload interrompu) ne doit plus faire échouer tout le rendu.
@@ -795,7 +795,7 @@ async def create_video(update, context):
         args = ["ffmpeg","-y","-threads","1","-filter_threads","1","-i",str(joined),"-i",str(voice),"-i",str(music_path)]
         args += ["-filter_complex",audio_mix,"-map","0:v","-map","[a]"]
         # Les clips couvrent déjà la durée de la narration : éviter tpad, inutile et coûteux en ressources.
-        args += ["-vf", subtitle_filter, "-t", f"{voice_seconds:.3f}", "-r", "24", "-shortest", "-c:v", "libx264", "-threads", "1", "-preset", "ultrafast", "-x264-params", "threads=1:lookahead-threads=0:sync-lookahead=0:bframes=0:ref=1:rc-lookahead=0", "-crf", "30", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "96k", "-movflags", "+faststart", str(output)]
+        args += ["-vf", subtitle_filter, "-t", f"{voice_seconds:.3f}", "-r", "30", "-shortest", "-c:v", "libx264", "-threads", "1", "-preset", "ultrafast", "-x264-params", "threads=1:lookahead-threads=0:sync-lookahead=0:bframes=0:ref=1:rc-lookahead=0", "-crf", "30", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "96k", "-movflags", "+faststart", str(output)]
         p = await asyncio.create_subprocess_exec(*args,stdout=asyncio.subprocess.DEVNULL,stderr=asyncio.subprocess.PIPE)
         _, err = await p.communicate()
         if p.returncode:
