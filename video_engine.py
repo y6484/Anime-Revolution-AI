@@ -75,21 +75,13 @@ class VideoEngine:
             raise ValueError(f"image illisible ({type(exc).__name__})") from exc
 
     def image_command(self, source, index, seconds, output):
+        """Render a still manga page: fill the vertical canvas with no motion."""
         source = self.prepare_image(source, index)
         frames = max(2, round(float(seconds) * self.fps))
-        progress = f"min(on/{frames - 1},1)"
-        eased = f"(({progress})*({progress})*(3-2*({progress})))"
-        zoom_expr = f"1+{self.zoom}*{eased}"
-        x_expr = "iw/2-(iw/zoom/2)"
-        y_expr = "ih/2-(ih/zoom/2)"
         vf = (
-            f"scale={self.motion_width}:{self.motion_height}:"
-            "force_original_aspect_ratio=increase:flags=bilinear,"
-            f"crop={self.motion_width}:{self.motion_height},setsar=1,"
-            f"zoompan=z='{zoom_expr}':x='{x_expr}':y='{y_expr}':"
-            f"d=1:s={self.motion_output_width}x{self.motion_output_height}:fps={self.fps},"
-            f"scale={self.width}:{self.height}:flags=lanczos,"
-            "setsar=1,format=yuv420p"
+            f"scale={self.width}:{self.height}:"
+            "force_original_aspect_ratio=increase:flags=lanczos,"
+            f"crop={self.width}:{self.height},setsar=1,format=yuv420p"
         )
         return [
             "ffmpeg", "-y", "-threads", "1", "-filter_threads", "1",
