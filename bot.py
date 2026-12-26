@@ -694,7 +694,7 @@ async def create_video(update, context):
         clips = []
         # Moteur de montage dédié : préparation des images + encodage FFmpeg léger.
         target_w, target_h = (720,1280) if s["quality"] == "720" else (1080,1920)
-        engine = video_engine.VideoEngine(work, width=target_w, height=target_h, fps=24, zoom=0.12)
+        engine = video_engine.VideoEngine(work, width=target_w, height=target_h, fps=24, zoom=0.06)
         media = s["photos"] + s["videos"]
         # Contrôler tous les fichiers avant de générer les clips : un MP4 sans
         # index moov (upload interrompu) ne doit plus faire échouer tout le rendu.
