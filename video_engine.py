@@ -10,19 +10,19 @@ from PIL import Image
 
 
 class VideoEngine:
-    def __init__(self, work_dir, width=720, height=1280, fps=24, zoom=0.12):
+    def __init__(self, work_dir, width=720, height=1280, fps=24, zoom=0.06):
         self.work_dir = Path(work_dir)
         self.width = int(width)
         self.height = int(height)
         self.fps = int(fps)
         self.zoom = float(zoom)
-        # Oversample the zoom source: zoompan rounds its crop coordinates to
-        # source pixels. A denser source makes each one-pixel step much smaller
-        # in the final 720x1280 frame, reducing visible micro-jitter.
+        # Keep a modest oversampled source and render the motion above the
+        # delivery resolution before downscaling. This softens crop-coordinate
+        # rounding without creating oversized intermediate video files.
         self.motion_width = max(1080, round(self.width * 1.5))
         self.motion_height = max(1920, round(self.height * 1.5))
-        self.motion_output_width = max(self.width, round(self.width * 1.25))
-        self.motion_output_height = max(self.height, round(self.height * 1.25))
+        self.motion_output_width = max(self.width, round(self.width * 1.5))
+        self.motion_output_height = max(self.height, round(self.height * 1.5))
 
     def prepare_image(self, source, index):
         """Create a small RGB JPEG to cap FFmpeg's input memory use."""
