@@ -687,6 +687,18 @@ async def make_voice(text, output, voice):
         "Toutes les voix de secours ont échoué. " + " | ".join(failures)
     )
 
+def with_call_to_action(script):
+    """Append the channel subscription outro once, so voice and subtitles both include it."""
+    narration = (script or "").strip()
+    outro = "Abonne-toi à Anime Révolution pour découvrir la suite dans la prochaine vidéo !"
+    ending = narration[-180:].casefold()
+    if re.search(r"\babonne[- ]toi\b", ending) and (
+        "anime révolution" in ending or "la suite" in ending or "prochaine vidéo" in ending
+    ):
+        return narration
+    return (narration + "\\n\\n" + outro).strip()
+
+
 def duration(path):
     out = run("ffprobe","-v","error","-show_entries","format=duration","-of","csv=p=0",str(path))
     return float(out.stdout.decode().strip())
@@ -752,7 +764,8 @@ async def create_video(update, context):
         # Ne consommer la synthèse vocale qu'après validation des fichiers.
         voice = work / "voice.wav"
         stage = "génération de la voix"
-        await make_voice(s["script"], voice, s["voice"])
+        spoken_script = with_call_to_action(s["script"])
+        await make_voice(spoken_script, voice, s["voice"])
         voice_seconds = duration(voice)
         if voice_seconds > MAX_VIDEO_SECONDS:
             raise RuntimeError(f"narration trop longue ({voice_seconds/60:.1f} min). Limite : {MAX_VIDEO_SECONDS/60:.0f} min.")
@@ -781,7 +794,7 @@ async def create_video(update, context):
         stage = "préparation des sous-titres et de la vidéo finale"
         output = work / "anime_revolution_v5.mp4"
         subtitle_file = work / "captions.ass"
-        make_ass(s["script"], voice_seconds, subtitle_file)
+        make_ass(spoken_script, voice_seconds, subtitle_file)
         subtitle_filter = "ass=" + str(subtitle_file).replace("\\", "/").replace(":", "\\:")
         # Musique instrumentale d'ambiance originale générée localement.
         # La narration reste la piste principale, sans modification de voix.
