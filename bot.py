@@ -696,7 +696,7 @@ def with_call_to_action(script):
         "anime révolution" in ending or "la suite" in ending or "prochaine vidéo" in ending
     ):
         return narration
-    return (narration + "\\n\\n" + outro).strip()
+    return (narration + "\n\n" + outro).strip()
 
 
 def duration(path):
