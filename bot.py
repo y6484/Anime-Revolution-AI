@@ -481,7 +481,7 @@ ScaledBorderAndShadow: yes
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Default,DejaVu Sans,32,&H000000FF,&H00FFFFFF,&H00000000,&HA0000000,-1,0,0,0,100,100,0,0,1,2.5,1,2,34,34,90,1
+Style: Default,DejaVu Sans,24,&H000000FF,&H00FFFFFF,&H00000000,&HA0000000,-1,0,0,0,100,100,0,0,1,2,1,5,28,28,0,1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
@@ -847,6 +847,30 @@ async def create_video(update, context):
                 f"Détail : {type(upload_error).__name__}: {str(upload_error)[:350]}"
             ) from upload_error
         print(f"[TELEGRAM_UPLOAD] Envoi terminé: {final.name}", flush=True)
+
+        # Après un envoi réussi, effacer les médias et le texte de la session.
+        # L'export final reste dans le dossier utilisateur pour « DERNIÈRE VIDÉO ».
+        for source_file in list(s.get("photos", [])) + list(s.get("videos", [])):
+            try:
+                Path(source_file).unlink(missing_ok=True)
+            except OSError as cleanup_error:
+                print(f"[SESSION_CLEANUP] {source_file}: {cleanup_error}", flush=True)
+        music_file = s.get("music")
+        if music_file:
+            try:
+                Path(music_file).unlink(missing_ok=True)
+            except OSError as cleanup_error:
+                print(f"[SESSION_CLEANUP] musique: {cleanup_error}", flush=True)
+        try:
+            (s["folder"] / "narration.txt").unlink(missing_ok=True)
+        except OSError as cleanup_error:
+            print(f"[SESSION_CLEANUP] narration: {cleanup_error}", flush=True)
+        s["photos"] = []
+        s["videos"] = []
+        s["music"] = None
+        s["script"] = ""
+        s.pop("series_pending", None)
+
         if rejected_media:
             skipped = ", ".join(path.name for path, _ in rejected_media[:5])
             await status.edit_text(
