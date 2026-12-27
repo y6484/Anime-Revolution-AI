@@ -3,6 +3,7 @@ import base64
 import json
 import re
 import os
+import random
 import shutil
 import sqlite3
 import subprocess
@@ -480,11 +481,11 @@ Effectue mentalement une lecture visuelle complète de toutes les images avant d
         await status.edit_text(f"Erreur IA : {type(e).__name__} — {str(e)[:300]}")
 
 def make_ass(script, total_seconds, output):
-    """Sous-titres karaoke lisibles ; timing encore estimatif sur la durée totale."""
-    import re
-    words = re.findall(r"\S+", script.upper()) or ["ANIME REVOLUTION"]
+    """Sous-titres karaoke lisibles, bas d'écran, avec surbrillance mot par mot."""
+    words = re.findall(r"\S+", (script or "").upper()) or ["ANIME RÉVOLUTION"]
     groups = [words[i:i+3] for i in range(0, len(words), 3)]
-    total_weight = sum(max(1, len(word)) for group in groups for word in group)
+    weights = [sum(max(2, len(word.strip(".,!?;:"))) for word in group) for group in groups]
+    total_weight = max(1, sum(weights))
     cursor = 0.0
 
     def stamp(value):
@@ -503,22 +504,27 @@ ScaledBorderAndShadow: yes
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Default,DejaVu Sans,24,&H000000FF,&H00FFFFFF,&H00000000,&HA0000000,-1,0,0,0,100,100,0,0,1,2,1,5,28,28,0,1
+Style: Default,DejaVu Sans,34,&H00FFFFFF,&H0000D7FF,&H00101010,&HA0000000,-1,0,0,0,100,100,0,0,1,3,2,2,42,42,92,1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """
     rows = []
-    for group in groups:
+    for group, weight in zip(groups, weights):
         start = cursor
-        group_weight = sum(max(1, len(word)) for word in group)
-        span = total_seconds * group_weight / max(1, total_weight)
+        span = total_seconds * weight / total_weight
         cursor += span
         karaoke = []
         for word in group:
-            word_span = max(0.06, span * max(1, len(word)) / max(1, group_weight))
-            karaoke.append(f"{{\\kf{max(1, int(word_span * 100))}}}{word}")
-        rows.append(f"Dialogue: 0,{stamp(start)},{stamp(min(total_seconds, cursor))},Default,,0,0,0,,{' '.join(karaoke)}")
+            clean = word.strip(".,!?;:")
+            word_weight = max(2, len(clean))
+            word_span = max(0.08, span * word_weight / max(1, weight))
+            safe_word = word.replace("{", "").replace("}", "")
+            karaoke.append(f"{{\\kf{max(1, int(word_span * 100))}}}{safe_word}")
+        rows.append(
+            f"Dialogue: 0,{stamp(start)},{stamp(min(total_seconds, cursor))},Default,,0,0,0,,"
+            + " ".join(karaoke)
+        )
     output.write_text(header + "\n".join(rows) + "\n", encoding="utf-8")
 
 async def video_command(update, context):
@@ -796,30 +802,47 @@ async def create_video(update, context):
         subtitle_file = work / "captions.ass"
         make_ass(spoken_script, voice_seconds, subtitle_file)
         subtitle_filter = "ass=" + str(subtitle_file).replace("\\", "/").replace(":", "\\:")
-        # Musique instrumentale d'ambiance originale générée localement.
-        # La narration reste la piste principale, sans modification de voix.
-        music_path = s["music"] if s["music"] and Path(s["music"]).exists() else work / "ambient_music.wav"
-        if music_path == work / "ambient_music.wav":
-            music_seconds = max(1.0, duration(voice))
-            fade_start = max(0.0, music_seconds - 2.0)
-            # Bande-son instrumentale originale : accords, arpège mélodique et pulsation grave.
+        # Choix automatique d'une piste instrumentale locale, si le dépôt en fournit.
+        # Sinon, création d'une ambiance instrumentale originale avec FFmpeg (aucun morceau commercial).
+        music_candidates = []
+        for music_dir in (Path("catalogue/music"), Path("music"), Path("/app/catalogue/music")):
+            if music_dir.is_dir():
+                music_candidates.extend(
+                    p for p in music_dir.iterdir()
+                    if p.is_file() and p.suffix.lower() in {".mp3", ".m4a", ".wav", ".ogg", ".flac"}
+                )
+        if s["music"] and Path(s["music"]).is_file():
+            music_path = Path(s["music"])
+        elif music_candidates:
+            music_path = random.choice(music_candidates)
+        else:
+            music_path = work / "ambient_music.wav"
+            music_seconds = max(1.0, voice_seconds)
+            fade_start = max(0.0, music_seconds - 2.5)
+            # Lit musical doux : accords harmoniques + pulsation discrète, sous la voix.
             music_expr = (
-                "0.11*sin(2*PI*110*t)+0.075*sin(2*PI*164.81*t)+"
-                "0.065*sin(2*PI*220*t)+0.045*sin(2*PI*329.63*t)+"
-                "0.035*sin(2*PI*(392+18*sin(2*PI*0.08*t))*t)+"
-                "0.028*sin(2*PI*(493.88+12*sin(2*PI*0.06*t))*t)+"
-                "0.035*exp(-mod(t\\,1.0)*8)*sin(2*PI*55*t)"
+                "0.105*sin(2*PI*110*t)+0.078*sin(2*PI*164.81*t)+"
+                "0.062*sin(2*PI*220*t)+0.040*sin(2*PI*261.63*t)+"
+                "0.035*sin(2*PI*329.63*t)+"
+                "0.024*sin(2*PI*392*t)*sin(2*PI*0.18*t)+"
+                "0.018*sin(2*PI*493.88*t)*sin(2*PI*0.12*t)+"
+                "0.020*sin(2*PI*55*t)*exp(-mod(t\\,1.6)*3)"
             )
             music_src = f"aevalsrc={music_expr}:s=44100:d={music_seconds:.3f}"
             music_cmd = [
                 "ffmpeg","-y","-threads","1","-f","lavfi","-i",music_src,
-                "-af",f"lowpass=f=4200,volume=0.18,afade=t=out:st={fade_start:.3f}:d=2",
+                "-af",f"lowpass=f=5000,volume=0.16,afade=t=out:st={fade_start:.3f}:d=2.5",
                 "-c:a","pcm_s16le",str(music_path)
             ]
-            made = await asyncio.create_subprocess_exec(*music_cmd,stdout=asyncio.subprocess.DEVNULL,stderr=asyncio.subprocess.PIPE)
+            made = await asyncio.create_subprocess_exec(
+                *music_cmd,stdout=asyncio.subprocess.DEVNULL,stderr=asyncio.subprocess.PIPE
+            )
             _, music_err = await made.communicate()
             if made.returncode:
-                raise RuntimeError("Génération de la musique impossible : " + music_err.decode(errors="ignore")[-350:])
+                raise RuntimeError(
+                    "Génération de la musique impossible : "
+                    + music_err.decode(errors="ignore")[-350:]
+                )
         # Mélange stable : la musique est prolongée si nécessaire puis coupée
         # exactement à la durée de la narration. Aucun bouclage infini d'entrée.
         audio_mix = (
