@@ -775,8 +775,18 @@ async def create_video(update, context):
         voice_seconds = duration(voice)
         if voice_seconds > MAX_VIDEO_SECONDS:
             raise RuntimeError(f"narration trop longue ({voice_seconds/60:.1f} min). Limite : {MAX_VIDEO_SECONDS/60:.0f} min.")
-        per = max(0.1, voice_seconds / len(media))
+        # Répartir la durée selon la quantité de narration associée à chaque image.
+        # Cela évite que toutes les images défilent à la même vitesse malgré des phrases inégales.
+        spoken_words = spoken_script.split()
+        word_total = max(1, len(spoken_words))
+        media_durations = []
+        for media_index in range(len(media)):
+            word_start = round(media_index * word_total / len(media))
+            word_end = round((media_index + 1) * word_total / len(media))
+            word_count = max(1, word_end - word_start)
+            media_durations.append(voice_seconds * word_count / word_total)
         for i, src in enumerate(media):
+            per = max(0.1, media_durations[i])
             stage = f"encodage du média {i+1}/{len(media)}"
             clip = work / f"part_{i:03d}.mp4"
             if src.suffix.lower() in {".mp4",".mov",".mkv",".webm"}:
@@ -831,7 +841,7 @@ async def create_video(update, context):
             music_src = f"aevalsrc={music_expr}:s=44100:d={music_seconds:.3f}"
             music_cmd = [
                 "ffmpeg","-y","-threads","1","-f","lavfi","-i",music_src,
-                "-af",f"lowpass=f=5000,volume=0.16,afade=t=out:st={fade_start:.3f}:d=2.5",
+                "-af",f"lowpass=f=5000,volume=1.0,afade=t=out:st={fade_start:.3f}:d=2.5",
                 "-c:a","pcm_s16le",str(music_path)
             ]
             made = await asyncio.create_subprocess_exec(
