@@ -722,10 +722,9 @@ async def make_voice_with_word_boundaries(text, output, voice):
     """Prefer Edge TTS because it returns real word timestamps; fall back safely to existing TTS."""
     import edge_tts
 
-    edge_voice = os.getenv(
-        "TTS_EDGE_VOICE",
-        "fr-FR-DeniseNeural" if voice == "female" else "fr-FR-HenriNeural"
-    )
+    # Respect the selected gender-specific voice; a generic TTS_EDGE_VOICE
+    # environment variable must not silently force every user to a female voice.
+    edge_voice = VOICE_FEMALE if voice == "female" else VOICE_MALE
     mp3_path = output.with_name(output.stem + ".boundary.mp3")
     boundaries = []
     try:
@@ -872,10 +871,9 @@ async def make_voice(text, output, voice):
     edge_path = output.with_name(output.stem + ".edge.mp3")
     try:
         import edge_tts
-        edge_voice = os.getenv(
-            "TTS_EDGE_VOICE",
-            "fr-FR-DeniseNeural" if voice == "female" else "fr-FR-HenriNeural"
-        )
+        # Use the explicit male/female setting, not a global override that
+        # could force the female voice even when the session is set to male.
+        edge_voice = VOICE_FEMALE if voice == "female" else VOICE_MALE
         await edge_tts.Communicate(narration, edge_voice, rate="+0%").save(str(edge_path))
         await convert_mp3(edge_path, "Edge TTS " + edge_voice)
         return
