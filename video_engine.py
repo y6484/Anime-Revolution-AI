@@ -6,7 +6,7 @@ manga pages with Pillow before FFmpeg decodes them.
 import asyncio
 from pathlib import Path
 
-from PIL import Image, ImageEnhance, ImageOps
+from PIL import Image, ImageEnhance, ImageFilter, ImageOps
 
 
 class VideoEngine:
@@ -25,25 +25,61 @@ class VideoEngine:
         self.motion_output_height = max(self.height, round(self.height * 1.5))
 
     def prepare_image(self, source, index):
-        """Create a small RGB JPEG to cap FFmpeg's input memory use."""
+        """Prepare a full-panel 9:16 still with a blurred fill, avoiding crop loss and jitter."""
         source = Path(source)
         prepared = self.work_dir / f"prepared_{index:03d}.jpg"
         try:
-            with Image.open(source) as image:
-                # Réduire l'image avant les corrections pour limiter la mémoire.
+            with Image.open(source) as original:
+                image = ImageOps.exif_transpose(original).convert("RGB")
                 image.thumbnail((self.motion_width, self.motion_height), Image.Resampling.LANCZOS)
-                image = ImageOps.exif_transpose(image).convert("RGB")
-                # Améliorations automatiques douces pour préserver les traits du dessin.
-                image = ImageOps.autocontrast(image, cutoff=0.8)
-                image = ImageEnhance.Brightness(image).enhance(1.025)
-                image = ImageEnhance.Contrast(image).enhance(1.045)
-                image = ImageEnhance.Color(image).enhance(1.035)
-                image = ImageEnhance.Sharpness(image).enhance(1.08)
-                image.save(prepared, "JPEG", quality=88, optimize=False)
+                target_ratio = self.width / self.height
+                source_ratio = image.width / image.height
+                ratio = source_ratio / target_ratio
+
+                if min(ratio, 1 / ratio) >= 0.65:
+                    # Image déjà proche du vertical : plein écran, recadrage centré modéré.
+                    scale = max(self.width / image.width, self.height / image.height)
+                    resized = image.resize(
+                        (max(self.width, round(image.width * scale)),
+                         max(self.height, round(image.height * scale))),
+                        Image.Resampling.LANCZOS
+                    )
+                    left = (resized.width - self.width) // 2
+                    top = (resized.height - self.height) // 2
+                    canvas = resized.crop((left, top, left + self.width, top + self.height))
+                else:
+                    # Page large : garder toute la case au premier plan sur un fond flou.
+                    scale = max(self.width / image.width, self.height / image.height)
+                    background = image.resize(
+                        (max(self.width, round(image.width * scale)),
+                         max(self.height, round(image.height * scale))),
+                        Image.Resampling.LANCZOS
+                    )
+                    left = (background.width - self.width) // 2
+                    top = (background.height - self.height) // 2
+                    canvas = background.crop((left, top, left + self.width, top + self.height))
+                    canvas = canvas.filter(ImageFilter.GaussianBlur(24))
+                    canvas = ImageEnhance.Brightness(canvas).enhance(0.58)
+                    contain = min(self.width * 0.96 / image.width, self.height * 0.92 / image.height)
+                    foreground = image.resize(
+                        (max(1, round(image.width * contain)), max(1, round(image.height * contain))),
+                        Image.Resampling.LANCZOS
+                    )
+                    canvas.paste(
+                        foreground,
+                        ((self.width - foreground.width) // 2,
+                         (self.height - foreground.height) // 2)
+                    )
+
+                canvas = ImageOps.autocontrast(canvas, cutoff=0.5)
+                canvas = ImageEnhance.Brightness(canvas).enhance(1.015)
+                canvas = ImageEnhance.Contrast(canvas).enhance(1.035)
+                canvas = ImageEnhance.Color(canvas).enhance(1.08)
+                canvas = ImageEnhance.Sharpness(canvas).enhance(1.08)
+                canvas.save(prepared, "JPEG", quality=88, optimize=False)
             return prepared
-        except Exception:
-            # Keep compatibility with unusual formats Pillow cannot decode.
-            return source
+        except Exception as exc:
+            raise ValueError(f"préparation de l'image impossible ({type(exc).__name__})") from exc
 
     async def validate_video(self, source):
         """Reject incomplete or unreadable video containers before starting the montage."""
@@ -85,9 +121,7 @@ class VideoEngine:
         source = self.prepare_image(source, index)
         frames = max(2, round(float(seconds) * self.fps))
         vf = (
-            f"scale={self.width}:{self.height}:"
-            "force_original_aspect_ratio=increase:flags=lanczos,"
-            f"crop={self.width}:{self.height},"
+            f"scale={self.width}:{self.height}:flags=lanczos,"
             "setsar=1,format=yuv420p"
         )
         return [
