@@ -176,3 +176,45 @@ class VideoEngine:
                 + (detail or "aucun détail FFmpeg")
             )
         return True
+
+
+    async def validate_output(self, source, expected_duration=None):
+        """Quality gate for the final MP4: readable container, vertical dimensions, audio and video."""
+        source = Path(source)
+        if not source.is_file() or source.stat().st_size < 16_384:
+            raise ValueError("export MP4 absent ou trop petit pour être valide")
+        process = await asyncio.create_subprocess_exec(
+            "ffprobe", "-v", "error", "-show_streams", "-show_format",
+            "-of", "json", str(source),
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+        )
+        stdout, stderr = await process.communicate()
+        if process.returncode:
+            detail = stderr.decode(errors="ignore").strip()
+            raise ValueError("MP4 final illisible : " + (detail[-500:] or "ffprobe a échoué"))
+        try:
+            info = __import__("json").loads(stdout.decode("utf-8", errors="replace"))
+            streams = info.get("streams") or []
+            fmt = info.get("format") or {}
+            video = next((item for item in streams if item.get("codec_type") == "video"), None)
+            audio = next((item for item in streams if item.get("codec_type") == "audio"), None)
+            seconds = float(fmt.get("duration") or 0)
+        except (ValueError, TypeError, StopIteration):
+            raise ValueError("métadonnées du MP4 final invalides")
+        if video is None or audio is None or seconds <= 0:
+            raise ValueError("export incomplet : piste vidéo, piste audio ou durée manquante")
+        width, height = int(video.get("width") or 0), int(video.get("height") or 0)
+        if width != self.width or height != self.height:
+            raise ValueError(
+                f"format export incorrect : {width}x{height}, attendu {self.width}x{self.height}"
+            )
+        if expected_duration and abs(seconds - float(expected_duration)) > max(3.0, expected_duration * 0.08):
+            raise ValueError(
+                f"durée export incohérente : {seconds:.1f}s pour {expected_duration:.1f}s attendues"
+            )
+        return {
+            "width": width, "height": height, "duration": seconds,
+            "video_codec": video.get("codec_name", "inconnu"),
+            "audio_codec": audio.get("codec_name", "inconnu"),
+            "size_bytes": source.stat().st_size,
+        }
