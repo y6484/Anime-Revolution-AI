@@ -81,22 +81,13 @@ class VideoEngine:
             raise ValueError(f"image illisible ({type(exc).__name__})") from exc
 
     def image_command(self, source, index, seconds, output):
-        """Render a manga page with a slow, centered Cloud-style zoompan."""
+        """Render a perfectly still manga page; no zoompan means no crop-coordinate jitter."""
         source = self.prepare_image(source, index)
         frames = max(2, round(float(seconds) * self.fps))
-        # Prepare a modest 1.5x canvas, not Cloud's 4320x7680 intermediate:
-        # this keeps memory use suitable for a small 2 GB hosting plan.
-        base_w = max(self.width, round(self.width * 1.5))
-        base_h = max(self.height, round(self.height * 1.5))
-        zoom_expr = f"1+{self.zoom:.4f}*min(on/{max(1, frames - 1)},1)"
         vf = (
-            f"scale={base_w}:{base_h}:"
+            f"scale={self.width}:{self.height}:"
             "force_original_aspect_ratio=increase:flags=lanczos,"
-            f"crop={base_w}:{base_h},"
-            f"zoompan=z='{zoom_expr}':"
-            "x='iw/2-(iw/zoom/2)':"
-            "y='ih/2-(ih/zoom/2)':"
-            f"d={frames}:s={self.width}x{self.height}:fps={self.fps},"
+            f"crop={self.width}:{self.height},"
             "setsar=1,format=yuv420p"
         )
         return [
