@@ -50,7 +50,6 @@ AUTO_ANALYSIS_DELAY = float(os.getenv("AUTO_ANALYSIS_DELAY", "5"))
 
 KEYBOARD = ReplyKeyboardMarkup([
     ["🎬 CRÉER LA VIDÉO"],
-    ["🎛️ STUDIO DE MONTAGE"],
     ["📣 PROMOUVOIR MA PAGE"],
     ["♻️ NOUVEAU RÉCAP", "🗑️ SUPPRIMER SESSION"],
     ["📤 DERNIÈRE VIDÉO", "❓ AIDE"]
@@ -384,7 +383,6 @@ async def receive_text(update, context):
     text = (update.message.text or "").strip()
     actions = {
         "🎬 CRÉER LA VIDÉO": video_command,
-        "🎛️ STUDIO DE MONTAGE": edit_menu,
         "♻️ NOUVEAU RÉCAP": reset,
         "🗑️ SUPPRIMER SESSION": delete_session,
         "📤 DERNIÈRE VIDÉO": resend_last_video,
@@ -455,7 +453,7 @@ async def receive_video(update, context):
         ext = ".mp4"
     s = session(update.effective_user.id)
     await download_media(update, context, v.file_id, f"video_{len(s['videos'])+1:02d}{ext}", "video")
-    await edit_menu(update, context)
+    await reply(update, "✅ Vidéo source ajoutée au projet. Le Studio de montage sera appliqué automatiquement quand tu appuieras sur 🎬 CRÉER LA VIDÉO.")
 
 async def receive_audio(update, context):
     a = update.message.audio or update.message.voice or update.message.document
@@ -1009,7 +1007,12 @@ async def create_video(update, context):
     try:
         # Le verrou est toujours libéré, même si Telegram refuse le message initial
         # ou si la création du dossier temporaire échoue.
-        status = await update.effective_message.reply_text("⏳ Création en cours… une seule tâche à la fois pour protéger les 2 Go de RAM.")
+        status = await update.effective_message.reply_text(
+            "🎬 ANIME RÉVOLUTION — ULTIMATE STUDIO\n"
+            "⏳ Démarrage du montage automatique…\n"
+            "Analyse, narration, voix, sous-titres, effets visuels, musique et export MP4.\n"
+            "Une seule tâche à la fois pour protéger la mémoire du serveur."
+        )
         work = Path(tempfile.mkdtemp(prefix="animev3_"))
         inputs = []
         clips = []
@@ -1463,7 +1466,7 @@ async def reset(update, context):
     await delete_session(update, context)
 
 async def version(update, context):
-    await reply(update, "Anime Révolution AI V5.1.0\nRécaps multi-mangas conservés + Studio Animation 3D Gemini Omni (clips verticaux originaux).")
+    await reply(update, "Anime Révolution AI — Ultimate Studio\nMontage automatique intégré à 🎬 CRÉER LA VIDÉO : FFmpeg, cadrage vertical, zoom fluide, voix, sous-titres, musique et contrôle qualité.")
 
 async def post_init(app):
     db_init()
@@ -1474,7 +1477,6 @@ async def post_init(app):
         ("start", "Démarrer le bot"),
         ("aide", "Afficher les étapes"),
         ("video", "Créer une vidéo depuis les images envoyées"),
-        ("studio", "Ouvrir le studio de montage vidéo"),
         ("renvoyer", "Renvoyer la dernière vidéo"),
         ("reset", "Préparer un nouveau récapitulatif"),
         ("supprimer_session", "Supprimer les fichiers temporaires de la session"),
@@ -1508,7 +1510,6 @@ def main():
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler("aide", help_cmd))
     app.add_handler(CommandHandler("video", video_command))
-    app.add_handler(CommandHandler("studio", edit_menu))
     app.add_handler(CommandHandler("renvoyer", resend_last_video))
     app.add_handler(CommandHandler("reset", reset))
     app.add_handler(CommandHandler("supprimer_session", delete_session))
