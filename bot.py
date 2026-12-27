@@ -21,11 +21,15 @@ from PIL import Image, ImageStat
 import supabase_backend as cloud
 import series_engine
 import video_engine
+import freemodel_client
 import animation_engine
 import promo_engine
 
 TOKEN = os.getenv("TELEGRAM_BOT_TOKEN")
 GEMINI_KEY = os.getenv("GEMINI_API_KEY")
+FREEMODEL_KEY = os.getenv("FREEMODEL_API_KEY")
+FREEMODEL_BASE_URL = os.getenv("FREEMODEL_BASE_URL", "https://freemodel.in/v1")
+FREEMODEL_MODEL = os.getenv("FREEMODEL_VISION_MODEL", os.getenv("FREEMODEL_MODEL"))
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
 GEMINI_IMAGE_MODEL = os.getenv("GEMINI_IMAGE_MODEL", "gemini-3.1-flash-image")
 DATA = Path(os.getenv("DATA_DIR", "./data"))
@@ -479,15 +483,15 @@ async def ai_script(update, context, automatic=False, create_after=False):
     if not images:
         await reply(update, "Envoie d'abord des photos.")
         return
-    if not GEMINI_KEY:
-        await reply(update, "La fonction IA nécessite GEMINI_API_KEY dans les variables secrètes de l'hébergeur.")
+    if not FREEMODEL_KEY and not GEMINI_KEY:
+        await reply(update, "Configure FREEMODEL_API_KEY (recommandé) ou GEMINI_API_KEY dans les variables secrètes de l'hébergeur.")
         return
 
     status = await update.effective_message.reply_text("🤖 Analyse visuelle des cases en cours…")
     batch_size = 10
     batch_scripts = []
     previous_story = ""
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent?key={GEMINI_KEY}"
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent?key={GEMINI_KEY}" if GEMINI_KEY else None
 
     def ask(payload):
         req = urllib.request.Request(
@@ -539,17 +543,19 @@ NARRATION :
 - Écris entre {min_words} et {max_words} mots pour ce lot.
 - Retourne uniquement les segments, sans titre, analyse interne ni commentaire."""
 
-            parts = [{"text": prompt}]
-            for image_number, path in enumerate(group, first_number):
-                raw = await asyncio.to_thread(path.read_bytes)
-                parts.append({"text": f"Image {image_number}, dans l'ordre de lecture :"})
-                parts.append({
-                    "inline_data": {
-                        "mime_type": "image/jpeg",
-                        "data": base64.b64encode(raw).decode("ascii")
-                    }
-                })
-            payload = {"contents": [{"parts": parts}]}
+            payload = None
+            if not FREEMODEL_KEY:
+                parts = [{"text": prompt}]
+                for image_number, path in enumerate(group, first_number):
+                    raw = await asyncio.to_thread(path.read_bytes)
+                    parts.append({"text": f"Image {image_number}, dans l'ordre de lecture :"})
+                    parts.append({
+                        "inline_data": {
+                            "mime_type": "image/jpeg",
+                            "data": base64.b64encode(raw).decode("ascii")
+                        }
+                    })
+                payload = {"contents": [{"parts": parts}]}
 
             result = None
             for attempt, delay in enumerate((0, 4, 10, 20), 1):
@@ -560,20 +566,38 @@ NARRATION :
                     )
                     await asyncio.sleep(delay)
                 try:
-                    result = await asyncio.to_thread(ask, payload)
+                    if FREEMODEL_KEY:
+                        image_labels = [
+                            (first_number + i, path)
+                            for i, path in enumerate(group)
+                        ]
+                        batch_text = await asyncio.to_thread(
+                            freemodel_client.analyze_images,
+                            FREEMODEL_BASE_URL,
+                            FREEMODEL_KEY,
+                            FREEMODEL_MODEL,
+                            prompt,
+                            image_labels,
+                        )
+                        result = {"freemodel_text": batch_text}
+                    else:
+                        result = await asyncio.to_thread(ask, payload)
                     break
                 except urllib.error.HTTPError as retry_error:
                     if retry_error.code not in (500, 502, 503, 504) or attempt == 4:
                         raise
             if result is None:
-                raise RuntimeError("Gemini n'a pas répondu après plusieurs tentatives.")
+                raise RuntimeError("Le fournisseur IA n'a pas répondu après plusieurs tentatives.")
 
-            batch_text = "".join(
-                part.get("text", "")
-                for part in result["candidates"][0]["content"]["parts"]
-            ).strip()
+            if FREEMODEL_KEY:
+                batch_text = str(result.get("freemodel_text", "")).strip()
+            else:
+                batch_text = "".join(
+                    part.get("text", "")
+                    for part in result["candidates"][0]["content"]["parts"]
+                ).strip()
             if not batch_text:
-                raise RuntimeError(f"Gemini a renvoyé un lot vide ({first_number}–{last_number}).")
+                raise RuntimeError(f"Le fournisseur IA a renvoyé un lot vide ({first_number}–{last_number}).")
             batch_scripts.append(batch_text)
             previous_story = (previous_story + "\n" + batch_text).strip()
             await status.edit_text(
@@ -602,7 +626,7 @@ NARRATION :
             detail = parsed_error.get("error", {}).get("message", raw_error)
         except Exception:
             detail = "Réponse du fournisseur IA illisible."
-        await status.edit_text(f"Erreur IA Google (HTTP {e.code}) : {str(detail)[:500]}")
+        await status.edit_text(f"Erreur IA (HTTP {e.code}) : {str(detail)[:500]}")
     except Exception as e:
         await status.edit_text(f"Erreur IA : {type(e).__name__} — {str(e)[:400]}")
 

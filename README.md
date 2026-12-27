@@ -5,13 +5,13 @@ Bot Telegram de narration manga/anime, création et modification vidéo, adapté
 ## Parcours principal : images vers vidéo racontée
 
 1. Envoie jusqu'à 30 images dans l'ordre de lecture.
-2. Après 5 secondes sans nouvelle image, le bot lance automatiquement l'analyse Gemini de la séquence complète.
+2. Après 5 secondes sans nouvelle image, le bot lance automatiquement l'analyse visuelle via FreeModel (modèle vision) si configuré, sinon Gemini.
 3. Le bot prépare une narration originale en français et l'affiche pour vérification.
 4. Choisis **CRÉER LA VIDÉO** ou **MODIFIER LA NARRATION**.
 5. Le bot génère une vidéo MP4 verticale avec mouvement léger des images, narration vocale, musique facultative et sous-titres français incrustés en bas de l'image.
 6. La vidéo terminée est renvoyée dans Telegram.
 
-Tu peux aussi lancer `/ia` manuellement. L'analyse IA nécessite une clé `GEMINI_API_KEY`. Sans cette clé, le bot ne peut pas comprendre ni résumer automatiquement les images.
+Tu peux aussi lancer `/ia` manuellement. Configure `FREEMODEL_API_KEY` et un modèle compatible vision pour utiliser FreeModel ; à défaut, le bot peut utiliser `GEMINI_API_KEY`.
 
 ## Fonctions disponibles
 
@@ -38,7 +38,11 @@ Tu peux aussi lancer `/ia` manuellement. L'analyse IA nécessite une clé `GEMIN
 ## Variables d'environnement
 
 - `TELEGRAM_BOT_TOKEN` : obligatoire.
-- `GEMINI_API_KEY` : nécessaire à l'analyse et au résumé automatiques des images.
+- `FREEMODEL_API_KEY` : clé secrète FreeModel (prioritaire pour l'analyse des images).
+- `FREEMODEL_BASE_URL` : défaut `https://freemodel.in/v1`.
+- `FREEMODEL_VISION_MODEL` : facultative ; si absente, le bot lit `/v1/models` et choisit automatiquement le modèle disponible le moins coûteux portant la capacité `vision`.
+- `FREEMODEL_MODEL` : ancien alias facultatif pour l'identifiant du modèle.
+- `GEMINI_API_KEY` : fournisseur de secours pour l'analyse principale et certaines fonctions V4/V5.
 - `GEMINI_MODEL` : facultative, défaut `gemini-2.5-flash`.
 - `DATA_DIR` : dossier de stockage persistant.
 - `MAX_PHOTOS` : défaut 30.
@@ -53,7 +57,7 @@ Ne mets jamais de token Telegram ni de clé Gemini dans GitHub. Configure-les un
 
 ## Dépendances
 
-Python 3.11, FFmpeg avec le filtre subtitles/libass, FFprobe, polices DejaVu et eSpeak NG en secours. Le Dockerfile installe FFmpeg, eSpeak NG et les polices DejaVu.
+Python 3.11, FreeModel (facultatif), FFmpeg avec le filtre subtitles/libass, FFprobe, polices DejaVu et eSpeak NG en secours. Le Dockerfile installe FFmpeg, eSpeak NG et les polices DejaVu.
 
 ## Installation
 
@@ -66,9 +70,9 @@ python bot.py
 
 - Le serveur indiqué dispose de 2 Go RAM et 5 à 10 Go de disque. 720p, une seule création à la fois et des vidéos sources courtes sont recommandés.
 - 30 images est une limite logicielle, pas une garantie que toute séquence très lourde sera traitée rapidement.
-- L'analyse Gemini envoie la séquence d'images au service Google : une clé API et une connexion Internet sortante sont nécessaires. Des quotas ou coûts peuvent s'appliquer selon le compte Google.
+- L'analyse FreeModel envoie les images au modèle vision choisi via l'API compatible OpenAI. Le modèle doit accepter les entrées image ; la disponibilité, les limites et les quotas dépendent du catalogue et du compte FreeModel. Gemini reste nécessaire pour les fonctions qui n'ont pas encore été migrées, notamment certaines fonctions avancées de génération d'illustrations.
 - La disponibilité des voix en ligne dépend de l'accès réseau. Les moteurs de secours peuvent produire une voix de qualité différente.
-- Cette version n'a pas encore été exécutée sur le serveur KELVHOST. Il faut encore vérifier les filtres FFmpeg/libass, les dépendances, les permissions de stockage et la génération vocale sur cet hébergement.
+- Cette version doit encore être testée sur le serveur d'hébergement. Il faut encore vérifier les filtres FFmpeg/libass, les dépendances, les permissions de stockage et la génération vocale sur cet hébergement.
 - La publication directe sur Facebook, YouTube, TikTok et Instagram n'est pas activée. Elle exige des API, autorisations et connexions de comptes distinctes.
 
 ## Mises à jour du bot sans remplacer les fichiers à la main
