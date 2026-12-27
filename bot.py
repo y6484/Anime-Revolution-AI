@@ -1143,8 +1143,13 @@ async def create_video(update, context):
             music_mood = "piste personnelle"
         else:
             music_path = work / "background_music.wav"
+            scene_boundaries = []
+            scene_cursor = 0.0
+            for scene_seconds in media_durations[:-1]:
+                scene_cursor += float(scene_seconds)
+                scene_boundaries.append(scene_cursor)
             music_mood, music_cmd = music_engine.build_music_command(
-                spoken_script, voice_seconds, music_path
+                spoken_script, voice_seconds, music_path, scene_boundaries
             )
             made = await asyncio.create_subprocess_exec(
                 *music_cmd, stdout=asyncio.subprocess.DEVNULL,
