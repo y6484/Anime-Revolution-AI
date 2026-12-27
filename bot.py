@@ -504,6 +504,7 @@ async def ai_script(update, context, automatic=False, create_after=False):
             last_number = batch_start + len(group)
             min_words = max(25, len(group) * 18)
             max_words = max(45, len(group) * 28)
+            marker_list = ", ".join("[IMAGE " + str(first_number + i) + "]" for i in range(len(group)))
             prompt = f"""Tu es un analyste visuel de manga/manhwa et un scénariste-narrateur professionnel.
 Tu reçois les images successives {first_number} à {last_number}, dans l'ordre de lecture.
 Histoire racontée dans les lots précédents (ne la répète pas) : {previous_story[-1200:] or "(début du récit)"}.
@@ -522,7 +523,7 @@ MISSION — COMPRENDRE LES SCÈNES PAR L'IMAGE :
 
 FORMAT OBLIGATOIRE :
 - Écris exactement {len(group)} segments, un par image.
-- Les marqueurs doivent être exactement et dans l'ordre : {", ".join(f"[IMAGE {first_number + i}]" for i in range(len(group)))}.
+- Les marqueurs doivent être exactement et dans l'ordre : {marker_list}.
 - Place chaque marqueur seul sur sa ligne, puis écris le passage correspondant à cette image.
 - Ne fusionne pas deux images dans un seul segment et n'oublie aucun marqueur.
 
