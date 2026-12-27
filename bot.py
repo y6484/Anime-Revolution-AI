@@ -51,8 +51,8 @@ AUTO_ANALYSIS_DELAY = float(os.getenv("AUTO_ANALYSIS_DELAY", "5"))
 KEYBOARD = ReplyKeyboardMarkup([
     ["🎬 CRÉER LA VIDÉO"],
     ["📣 PROMOUVOIR MA PAGE"],
-    ["♻️ NOUVEAU RÉCAP", "📤 DERNIÈRE VIDÉO"],
-    ["❓ AIDE"]
+    ["♻️ NOUVEAU RÉCAP", "🗑️ SUPPRIMER SESSION"],
+    ["📤 DERNIÈRE VIDÉO", "❓ AIDE"]
 ], resize_keyboard=True, is_persistent=True)
 
 def db_init():
@@ -384,6 +384,7 @@ async def receive_text(update, context):
     actions = {
         "🎬 CRÉER LA VIDÉO": video_command,
         "♻️ NOUVEAU RÉCAP": reset,
+        "🗑️ SUPPRIMER SESSION": delete_session,
         "📤 DERNIÈRE VIDÉO": resend_last_video,
         "❓ AIDE": help_cmd,
         "📣 PROMOUVOIR MA PAGE": promo_menu,
@@ -1398,19 +1399,49 @@ async def projects(update, context):
         rows = con.execute("SELECT id,title,status FROM projects WHERE user_id=? ORDER BY id DESC LIMIT 10",(update.effective_user.id,)).fetchall()
     await reply(update, "📁 Tes derniers projets :\n" + ("\n".join(f"#{r[0]} — {r[1]} ({r[2]})" for r in rows) if rows else "Aucun projet terminé."))
 
-async def reset(update, context):
+async def delete_session(update, context):
+    """Delete the user's temporary working session without touching completed exports."""
     uid = update.effective_user.id
     if uid in ACTIVE_JOBS:
-        await reply(update, "Une création est en cours : attends sa fin avant de réinitialiser.")
+        await reply(update, "⏳ Une création est en cours. Attends sa fin avant de supprimer la session.")
         return
+
     old = SESSIONS.pop(uid, None)
+    folder = (old or {}).get("folder", DATA / "users" / str(uid))
+    removed = 0
+
+    # Remove only temporary inputs and intermediate files. Keep completed MP4 exports.
+    patterns = ("photo_*.jpg", "panel_*.jpg", "video_*.mp4", "video_*.mov",
+                "video_*.mkv", "video_*.webm", "background_audio", "narration.txt")
+    candidates = set()
     if old:
-        for p in list(dict.fromkeys(old.get("source_photos", []) + old["photos"] + old["videos"])):
-            Path(p).unlink(missing_ok=True)
-        if old["music"]:
-            Path(old["music"]).unlink(missing_ok=True)
-        (old["folder"] / "narration.txt").unlink(missing_ok=True)
-    await reply(update, "♻️ Session réinitialisée. Les exports enregistrés ne sont pas supprimés.")
+        candidates.update(old.get("source_photos", []))
+        candidates.update(old.get("photos", []))
+        candidates.update(old.get("videos", []))
+        if old.get("music"):
+            candidates.add(old["music"])
+    for pattern in patterns:
+        candidates.update(folder.glob(pattern))
+
+    for item in candidates:
+        try:
+            path = Path(item)
+            if path.is_file():
+                path.unlink()
+                removed += 1
+        except OSError as exc:
+            print(f"[SESSION_DELETE] Suppression impossible: {type(exc).__name__}", flush=True)
+
+    await reply(
+        update,
+        f"🗑️ Session supprimée : {removed} fichier(s) temporaire(s) effacé(s). "
+        "Les vidéos finales déjà exportées et les sauvegardes Supabase ne sont pas supprimées."
+    )
+
+
+async def reset(update, context):
+    # Le bouton « nouveau récap » réutilise la même suppression de session.
+    await delete_session(update, context)
 
 async def version(update, context):
     await reply(update, "Anime Révolution AI V5.1.0\nRécaps multi-mangas conservés + Studio Animation 3D Gemini Omni (clips verticaux originaux).")
@@ -1426,6 +1457,7 @@ async def post_init(app):
         ("video", "Créer une vidéo depuis les images envoyées"),
         ("renvoyer", "Renvoyer la dernière vidéo"),
         ("reset", "Préparer un nouveau récapitulatif"),
+        ("supprimer_session", "Supprimer les fichiers temporaires de la session"),
         ("promo", "État de la promotion Facebook"),
     ]
     await app.bot.set_my_commands([BotCommand(name, description) for name, description in commands])
@@ -1458,6 +1490,7 @@ def main():
     app.add_handler(CommandHandler("video", video_command))
     app.add_handler(CommandHandler("renvoyer", resend_last_video))
     app.add_handler(CommandHandler("reset", reset))
+    app.add_handler(CommandHandler("supprimer_session", delete_session))
     app.add_handler(CommandHandler("promo", promo_menu))
     app.add_handler(MessageHandler(filters.PHOTO, receive_photo))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, receive_text))
