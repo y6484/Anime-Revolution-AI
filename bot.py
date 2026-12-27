@@ -17,6 +17,7 @@ from pathlib import Path
 from telegram import BotCommand, ReplyKeyboardMarkup, ReplyKeyboardRemove, Update, InlineKeyboardMarkup, InlineKeyboardButton
 from telegram.ext import Application, CommandHandler, ContextTypes, MessageHandler, CallbackQueryHandler, filters
 from telegram.request import HTTPXRequest
+from PIL import Image, ImageStat
 import supabase_backend as cloud
 import series_engine
 import video_engine
@@ -69,7 +70,8 @@ def session(uid):
         music_file = folder / "background_audio"
         script_file = folder / "narration.txt"
         SESSIONS[uid] = {
-            "folder": folder, "photos": photos, "videos": videos,
+            "folder": folder, "photos": photos, "source_photos": list(photos),
+            "panels_ready": False, "videos": videos,
             "music": music_file if music_file.is_file() else None,
             "script": script_file.read_text(encoding="utf-8") if script_file.is_file() else "",
             "voice": "male", "quality": DEFAULT_QUALITY,
@@ -82,6 +84,69 @@ def persist_script(s):
     """Keep the narration available after a bot restart."""
     script_file = s["folder"] / "narration.txt"
     script_file.write_text(s.get("script", ""), encoding="utf-8")
+
+
+def split_page_panels(image):
+    """Split a tall manga page at clear horizontal gutters, preserving reading order."""
+    image = image.convert("RGB")
+    width, height = image.size
+    if height / max(1, width) < 1.6:
+        return [image]
+
+    gray = image.convert("L")
+    blank_rows = []
+    for y in range(height):
+        row = gray.crop((0, y, width, y + 1))
+        stats = ImageStat.Stat(row)
+        blank_rows.append(
+            stats.stddev[0] < 6 and (stats.mean[0] > 235 or stats.mean[0] < 20)
+        )
+
+    min_gap = max(12, int(width * 0.02))
+    panels, start, y = [], 0, 0
+    while y < height:
+        if blank_rows[y]:
+            end = y
+            while end < height and blank_rows[end]:
+                end += 1
+            if end - y >= min_gap:
+                if y - start > width * 0.25:
+                    panels.append(image.crop((0, start, width, y)))
+                    start = end
+                elif y == start:
+                    start = end
+            y = end
+        else:
+            y += 1
+
+    if height - start > width * 0.25:
+        panels.append(image.crop((0, start, width, height)))
+    return panels or [image]
+
+
+def prepare_manga_panels(session_data):
+    """Create ordered panel files once per upload batch; originals remain available for recovery."""
+    if session_data.get("panels_ready"):
+        return
+    source_photos = list(session_data.get("source_photos") or session_data.get("photos") or [])
+    panel_paths = []
+    panel_count = 0
+    for page_index, source in enumerate(source_photos, 1):
+        with Image.open(source) as original:
+            panels = split_page_panels(original)
+            for panel_index, panel in enumerate(panels, 1):
+                panel_count += 1
+                if panel_count > 60:
+                    raise RuntimeError("Plus de 60 cases après découpage. Envoie moins de pages.")
+                if len(panels) == 1:
+                    panel_paths.append(Path(source))
+                else:
+                    target = session_data["folder"] / f"panel_{page_index:02d}_{panel_index:02d}.jpg"
+                    panel.save(target, "JPEG", quality=92, optimize=True)
+                    panel_paths.append(target)
+    session_data["photos"] = panel_paths
+    session_data["panels_ready"] = True
+
 
 def run(*args):
     return subprocess.run(args, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
@@ -333,7 +398,9 @@ async def download_media(update, context, file_id, name, kind):
     await tgfile.download_to_drive(path)
     await mirror_to_supabase(update.effective_user.id, path, "input")
     if kind == "photo":
-        s["photos"].append(path)
+        s.setdefault("source_photos", []).append(path)
+        s["photos"] = list(s["source_photos"])
+        s["panels_ready"] = False
     elif kind == "video":
         s["videos"].append(path)
     else:
@@ -342,7 +409,7 @@ async def download_media(update, context, file_id, name, kind):
 
 async def receive_photo(update, context):
     s = session(update.effective_user.id)
-    if len(s["photos"]) >= MAX_PHOTOS:
+    if len(s.get("source_photos", s["photos"])) >= MAX_PHOTOS:
         await reply(update, f"Limite de {MAX_PHOTOS} photos atteinte.")
         return
     p = update.message.photo[-1]
@@ -403,6 +470,11 @@ async def quality_menu(update, context):
 
 async def ai_script(update, context, automatic=False, create_after=False):
     s = session(update.effective_user.id)
+    try:
+        await asyncio.to_thread(prepare_manga_panels, s)
+    except Exception as panel_error:
+        await reply(update, "❌ Découpage des cases impossible : " + str(panel_error)[:350])
+        return
     images = s["photos"]
     if not images:
         await reply(update, "Envoie d'abord des photos.")
@@ -857,6 +929,7 @@ async def create_video(update, context):
         # Moteur de montage dédié : préparation des images + encodage FFmpeg léger.
         target_w, target_h = (720,1280) if s["quality"] == "720" else (1080,1920)
         engine = video_engine.VideoEngine(work, width=target_w, height=target_h, fps=30, zoom=0.10)
+        await asyncio.to_thread(prepare_manga_panels, s)
         media = s["photos"] + s["videos"]
         # Contrôler tous les fichiers avant de générer les clips : un MP4 sans
         # index moov (upload interrompu) ne doit plus faire échouer tout le rendu.
@@ -1078,7 +1151,10 @@ async def create_video(update, context):
 
         # Après un envoi réussi, effacer les médias et le texte de la session.
         # L'export final reste dans le dossier utilisateur pour « DERNIÈRE VIDÉO ».
-        for source_file in list(s.get("photos", [])) + list(s.get("videos", [])):
+        cleanup_media = list(dict.fromkeys(
+            list(s.get("source_photos", [])) + list(s.get("photos", [])) + list(s.get("videos", []))
+        ))
+        for source_file in cleanup_media:
             try:
                 Path(source_file).unlink(missing_ok=True)
             except OSError as cleanup_error:
@@ -1094,6 +1170,8 @@ async def create_video(update, context):
         except OSError as cleanup_error:
             print(f"[SESSION_CLEANUP] narration: {cleanup_error}", flush=True)
         s["photos"] = []
+        s["source_photos"] = []
+        s["panels_ready"] = False
         s["videos"] = []
         s["music"] = None
         s["script"] = ""
@@ -1252,7 +1330,7 @@ async def reset(update, context):
         return
     old = SESSIONS.pop(uid, None)
     if old:
-        for p in old["photos"] + old["videos"]:
+        for p in list(dict.fromkeys(old.get("source_photos", []) + old["photos"] + old["videos"])):
             Path(p).unlink(missing_ok=True)
         if old["music"]:
             Path(old["music"]).unlink(missing_ok=True)
