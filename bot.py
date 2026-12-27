@@ -1181,6 +1181,14 @@ async def create_video(update, context):
             excerpt = details[:900] + ("\n...\n" if len(details) > 1500 else "") + details[-1200:]
             reason = " — processus tué (SIGKILL), possible limite mémoire/ressources de l'hébergeur" if p.returncode == -9 else ""
             raise RuntimeError(f"FFmpeg final (code {p.returncode}){reason} : " + (excerpt[-1500:] or "aucun détail FFmpeg"))
+        stage = "contrôle qualité du MP4 final"
+        quality = await engine.validate_output(output, expected_duration=voice_seconds)
+        print(
+            f"[STUDIO_QC] MP4 validé : {quality['width']}x{quality['height']} "
+            f"| {quality['duration']:.1f}s | vidéo={quality['video_codec']} "
+            f"| audio={quality['audio_codec']} | {quality['size_bytes'] / (1024 * 1024):.2f} Mo",
+            flush=True,
+        )
         stage = "enregistrement et envoi de la vidéo"
         final = s["folder"] / output.name
         shutil.copy2(output, final)
