@@ -543,59 +543,65 @@ NARRATION :
 - Écris entre {min_words} et {max_words} mots pour ce lot.
 - Retourne uniquement les segments, sans titre, analyse interne ni commentaire."""
 
-            payload = None
-            if not FREEMODEL_KEY:
-                parts = [{"text": prompt}]
-                for image_number, path in enumerate(group, first_number):
-                    raw = await asyncio.to_thread(path.read_bytes)
-                    parts.append({"text": f"Image {image_number}, dans l'ordre de lecture :"})
-                    parts.append({
-                        "inline_data": {
-                            "mime_type": "image/jpeg",
-                            "data": base64.b64encode(raw).decode("ascii")
-                        }
-                    })
-                payload = {"contents": [{"parts": parts}]}
+            # Préparer aussi la requête Gemini même lorsque FreeModel est principal :
+            # elle sert de secours automatique si FreeModel échoue.
+            parts = [{"text": prompt}]
+            for image_number, path in enumerate(group, first_number):
+                raw = await asyncio.to_thread(path.read_bytes)
+                parts.append({"text": f"Image {image_number}, dans l'ordre de lecture :"})
+                parts.append({
+                    "inline_data": {
+                        "mime_type": "image/jpeg",
+                        "data": base64.b64encode(raw).decode("ascii")
+                    }
+                })
+            payload = {"contents": [{"parts": parts}]}
 
             result = None
-            for attempt, delay in enumerate((0, 4, 10, 20), 1):
-                if delay:
-                    await status.edit_text(
-                        f"🤖 Analyse des cases {first_number}–{last_number}/{len(images)} — "
-                        f"nouvelle tentative {attempt}/4…"
-                    )
-                    await asyncio.sleep(delay)
-                try:
-                    if FREEMODEL_KEY:
-                        image_labels = [
-                            (first_number + i, path)
-                            for i, path in enumerate(group)
-                        ]
-                        batch_text = await asyncio.to_thread(
-                            freemodel_client.analyze_images,
-                            FREEMODEL_BASE_URL,
-                            FREEMODEL_KEY,
-                            FREEMODEL_MODEL,
-                            prompt,
-                            image_labels,
-                        )
-                        result = {"freemodel_text": batch_text}
-                    else:
-                        result = await asyncio.to_thread(ask, payload)
-                    break
-                except urllib.error.HTTPError as retry_error:
-                    if retry_error.code not in (500, 502, 503, 504) or attempt == 4:
-                        raise
-            if result is None:
-                raise RuntimeError("Le fournisseur IA n'a pas répondu après plusieurs tentatives.")
-
+            used_provider = "gemini" if not FREEMODEL_KEY else "freemodel"
             if FREEMODEL_KEY:
+                image_labels = [(first_number + i, path) for i, path in enumerate(group)]
+                try:
+                    batch_text = await asyncio.to_thread(
+                        freemodel_client.analyze_images,
+                        FREEMODEL_BASE_URL,
+                        FREEMODEL_KEY,
+                        FREEMODEL_MODEL,
+                        prompt,
+                        image_labels,
+                    )
+                    result = {"freemodel_text": batch_text}
+                except Exception as free_error:
+                    if not GEMINI_KEY:
+                        raise
+                    print(
+                        f"[AI_FALLBACK] FreeModel indisponible ({type(free_error).__name__}); "
+                        "bascule automatique vers Gemini.",
+                        flush=True,
+                    )
+                    await status.edit_text(
+                        f"⚠️ FreeModel ne répond pas pour les cases {first_number}–{last_number}. "
+                        "Gemini prend automatiquement le relais…"
+                    )
+                    result = await asyncio.to_thread(ask, payload)
+                    used_provider = "gemini"
+            else:
+                result = await asyncio.to_thread(ask, payload)
+
+            if result is None:
+                raise RuntimeError("Aucun fournisseur IA n'a répondu.")
+
+            if used_provider == "freemodel":
                 batch_text = str(result.get("freemodel_text", "")).strip()
             else:
                 batch_text = "".join(
                     part.get("text", "")
                     for part in result["candidates"][0]["content"]["parts"]
                 ).strip()
+            print(
+                f"[AI] Lot {first_number}-{last_number} analysé avec {used_provider}.",
+                flush=True,
+            )
             if not batch_text:
                 raise RuntimeError(f"Le fournisseur IA a renvoyé un lot vide ({first_number}–{last_number}).")
             batch_scripts.append(batch_text)
