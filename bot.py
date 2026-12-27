@@ -413,7 +413,7 @@ async def receive_photo(update, context):
         await reply(update, f"Limite de {MAX_PHOTOS} photos atteinte.")
         return
     p = update.message.photo[-1]
-    await download_media(update, context, p.file_id, f"photo_{len(s['photos'])+1:02d}.jpg", "photo")
+    await download_media(update, context, p.file_id, f"photo_{len(s.get('source_photos', s['photos']))+1:02d}.jpg", "photo")
     await reply(
         update,
         f"📸 Image reçue ({len(s['photos'])}/{MAX_PHOTOS}). "
