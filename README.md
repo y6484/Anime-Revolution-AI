@@ -40,8 +40,8 @@ Tu peux aussi lancer `/ia` manuellement. Configure `FREEMODEL_API_KEY` et un mod
 - `TELEGRAM_BOT_TOKEN` : obligatoire.
 - `FREEMODEL_API_KEY` : clé secrète FreeModel (prioritaire pour l'analyse des images).
 - `FREEMODEL_BASE_URL` : défaut `https://freemodel.in/v1`.
-- `FREEMODEL_VISION_MODEL` : identifiant d'un modèle FreeModel compatible avec les images (défaut `gpt-4o-mini`, à vérifier dans le catalogue FreeModel).
-- `FREEMODEL_MODEL` : alias de repli pour l'identifiant du modèle.
+- `FREEMODEL_VISION_MODEL` : facultative ; si absente, le bot lit `/v1/models` et choisit automatiquement le modèle disponible le moins coûteux portant la capacité `vision`.
+- `FREEMODEL_MODEL` : ancien alias facultatif pour l'identifiant du modèle.
 - `GEMINI_API_KEY` : fournisseur de secours pour l'analyse principale et certaines fonctions V4/V5.
 - `GEMINI_MODEL` : facultative, défaut `gemini-2.5-flash`.
 - `DATA_DIR` : dossier de stockage persistant.
