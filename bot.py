@@ -418,20 +418,25 @@ Les images jointes sont des cases ou pages successives, dans leur ordre de lectu
 
 MISSION — COMPRENDRE LES SCÈNES PAR L'IMAGE :
 1. Analyse chaque image même si elle ne contient aucun texte, aucune bulle ou aucun dialogue.
-2. Repère les personnages récurrents grâce à leurs caractéristiques visuelles. Ne donne un nom que s'il est confirmé.
-3. Identifie les actions réellement visibles : gestes, déplacements, affrontements, esquives, réactions, arrivées, départs et changements de situation.
-4. Reconstitue la continuité entre les cases : qui agit, dans quel ordre, sur qui ou quoi, et quelles conséquences sont montrées.
-5. Les bulles et effets sonores sont des indices complémentaires, jamais la seule source. Une case silencieuse doit aussi être analysée visuellement.
-6. Sépare les faits des hypothèses. N'invente aucun nom, pouvoir, événement, intention ou lien. Si un détail est incertain, reste neutre.
-7. Utilise toutes les images dans l'ordre, sans sauter les transitions ni mélanger les personnages.
+2. Avant d'écrire, établis mentalement une fiche d'identité des personnages récurrents à partir de leurs traits visibles : visage, coiffure, vêtements distinctifs, accessoires, emblèmes et continuité entre les cases.
+3. Identifie les personnages par leur vrai nom uniquement lorsque l'identité est suffisamment confirmée par l'image et le contexte visuel du manga. Ne déduis jamais un nom sur la seule base d'une supposition.
+4. Quand un personnage identifié apparaît, prononce naturellement son nom dans la narration. Garde exactement la même identité et le même nom dans les images suivantes. Si tu n'es pas certain, utilise une désignation neutre plutôt que d'inventer.
+5. Distingue soigneusement les personnages qui se ressemblent. Ne confonds pas deux personnages et ne transforme pas un personnage secondaire en personnage principal.
+6. Identifie les actions réellement visibles : gestes, déplacements, affrontements, esquives, réactions, arrivées, départs et changements de situation.
+7. Reconstitue la continuité entre les images : qui agit, dans quel ordre, sur qui ou quoi, et quelles conséquences sont réellement montrées.
+8. Les bulles et effets sonores sont des indices complémentaires, jamais la seule source. Une image silencieuse doit aussi être analysée visuellement.
+9. Sépare les faits des hypothèses. N'invente aucun nom, pouvoir, événement, intention ou lien. Si un détail est incertain, reste neutre.
+10. Utilise toutes les images dans l'ordre, sans sauter les transitions ni mélanger les personnages.
 - Organise la narration en exactement {len(images)} segments successifs, un segment par image, dans l'ordre.
-- Commence chaque segment par un marqueur seul sur sa ligne : [IMAGE 1], [IMAGE 2], etc. Chaque segment raconte l'action correspondant à cette image.
+- Commence chaque segment par un marqueur seul sur sa ligne : [IMAGE 1], [IMAGE 2], etc. Chaque segment raconte uniquement les événements visibles dans l'image correspondante.
 
 NARRATION :
 - Raconte une histoire fluide et captivante, pas une liste de cases ni une description d'images.
 - Explique les actions, leurs conséquences et les enjeux avec des transitions naturelles.
+- Prononce le nom exact des personnages reconnus visuellement, dès leur première apparition utile, puis conserve ces noms de façon cohérente.
 - Ne recopie pas les dialogues. Ne dis jamais « on voit » ou « sur cette image ».
 - Ne remplis pas le récit avec des descriptions de vêtements, couleurs, cadrages ou décors.
+- Chaque segment doit être une phrase ou un court passage autonome, facile à synchroniser avec son image.
 - Commence par une accroche liée à un événement réellement présent et termine sur une conséquence ou un suspense soutenu par les images.
 - Français naturel, sans répétitions ni commentaire méta sur la narration, la vidéo ou l'IA.
 - Écris entre {target_min_words} et {target_max_words} mots.
@@ -529,6 +534,83 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             + " ".join(karaoke)
         )
     output.write_text(header + "\n".join(rows) + "\n", encoding="utf-8")
+
+
+def make_ass_word_timed(word_events, total_seconds, output):
+    """Create one subtitle event per spoken word using Edge TTS WordBoundary timestamps."""
+    def stamp(value):
+        cs = int(max(0, value) * 100)
+        h, cs = divmod(cs, 360000)
+        m, cs = divmod(cs, 6000)
+        sec, cs = divmod(cs, 100)
+        return f"{h}:{m:02d}:{sec:02d}.{cs:02d}"
+
+    header = """[Script Info]
+ScriptType: v4.00+
+PlayResX: 720
+PlayResY: 1280
+WrapStyle: 2
+ScaledBorderAndShadow: yes
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,DejaVu Sans,38,&H00FFFFFF,&H0000D7FF,&H00101010,&HA0000000,-1,0,0,0,100,100,0,0,1,4,2,2,42,42,92,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+"""
+    rows = []
+    for start, end, word in word_events:
+        start = max(0.0, min(float(start), total_seconds))
+        end = max(start + 0.06, min(float(end), total_seconds))
+        clean = re.sub(r"[{}\\\\]", "", str(word)).strip()
+        if not clean:
+            continue
+        rows.append(
+            f"Dialogue: 0,{stamp(start)},{stamp(end)},Default,,0,0,0,,"
+            + clean.upper()
+        )
+    if not rows:
+        raise RuntimeError("Aucun horodatage de sous-titre exploitable.")
+    output.write_text(header + "\\n".join(rows) + "\\n", encoding="utf-8")
+
+
+async def make_voice_with_word_boundaries(text, output, voice):
+    """Prefer Edge TTS because it returns real word timestamps; fall back safely to existing TTS."""
+    import edge_tts
+
+    edge_voice = os.getenv(
+        "TTS_EDGE_VOICE",
+        "fr-FR-DeniseNeural" if voice == "female" else "fr-FR-HenriNeural"
+    )
+    mp3_path = output.with_name(output.stem + ".boundary.mp3")
+    boundaries = []
+    try:
+        communicator = edge_tts.Communicate(text, edge_voice, rate="+0%", boundary="WordBoundary")
+        with mp3_path.open("wb") as handle:
+            async for chunk in communicator.stream():
+                if chunk["type"] == "audio":
+                    handle.write(chunk["data"])
+                elif chunk["type"] == "WordBoundary":
+                    start = float(chunk.get("offset", 0)) / 10_000_000
+                    span = float(chunk.get("duration", 0)) / 10_000_000
+                    word = str(chunk.get("text", "")).strip()
+                    if word:
+                        boundaries.append((start, start + max(0.06, span), word))
+        if not boundaries or not mp3_path.is_file() or mp3_path.stat().st_size < 1000:
+            raise RuntimeError("Edge TTS n'a pas fourni de repères mot par mot.")
+        proc = await asyncio.create_subprocess_exec(
+            "ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-threads", "1",
+            "-i", str(mp3_path), "-ac", "1", "-ar", "24000", "-c:a", "pcm_s16le",
+            str(output), stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE
+        )
+        _, err = await proc.communicate()
+        if proc.returncode or not output.is_file() or output.stat().st_size < 1000:
+            raise RuntimeError(err.decode(errors="ignore")[-350:] or "Conversion audio Edge TTS impossible.")
+        return boundaries
+    finally:
+        mp3_path.unlink(missing_ok=True)
+
 
 async def video_command(update, context):
     """Temporary reliable workflow: narrate uploaded manga pages, then render them with cinematic motion."""
@@ -813,10 +895,21 @@ async def create_video(update, context):
         spoken_script = with_call_to_action(s["script"])
         narration_segments = split_narration_for_media(spoken_script, len(media))
         voice_parts, media_durations = [], []
+        word_events, subtitle_offset = [], 0.0
+        use_word_boundaries = True
         for segment_index, segment_text in enumerate(narration_segments):
             raw_voice = work / f"voice_raw_{segment_index:03d}.wav"
             clean_voice = work / f"voice_{segment_index:03d}.wav"
-            await make_voice(segment_text, raw_voice, s["voice"])
+            boundaries = []
+            if use_word_boundaries:
+                try:
+                    boundaries = await make_voice_with_word_boundaries(segment_text, raw_voice, s["voice"])
+                except Exception as boundary_error:
+                    use_word_boundaries = False
+                    print(f"[TTS_BOUNDARIES] Repères Edge TTS indisponibles, retour au moteur vocal existant : {type(boundary_error).__name__}: {boundary_error}", flush=True)
+                    await make_voice(segment_text, raw_voice, s["voice"])
+            else:
+                await make_voice(segment_text, raw_voice, s["voice"])
             normalize = await asyncio.create_subprocess_exec(
                 "ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-threads", "1",
                 "-i", str(raw_voice), "-ac", "1", "-ar", "24000", "-c:a", "pcm_s16le",
@@ -825,8 +918,17 @@ async def create_video(update, context):
             _, normalize_error = await normalize.communicate()
             if normalize.returncode or not clean_voice.is_file():
                 raise RuntimeError("Normalisation audio impossible : " + normalize_error.decode(errors="ignore")[-350:])
-            media_durations.append(duration(clean_voice))
+            segment_duration = duration(clean_voice)
+            media_durations.append(segment_duration)
             voice_parts.append(clean_voice)
+            if boundaries:
+                for word_start, word_end, word in boundaries:
+                    word_events.append((
+                        subtitle_offset + word_start,
+                        subtitle_offset + word_end,
+                        word
+                    ))
+            subtitle_offset += segment_duration
         voice_concat = work / "voice_list.txt"
         voice_concat.write_text("".join(f"file '{part.as_posix()}'\n" for part in voice_parts), encoding="utf-8")
         concat_voice = await asyncio.create_subprocess_exec(
@@ -865,7 +967,10 @@ async def create_video(update, context):
         stage = "préparation des sous-titres et de la vidéo finale"
         output = work / "anime_revolution_v5.mp4"
         subtitle_file = work / "captions.ass"
-        make_ass(spoken_script, voice_seconds, subtitle_file)
+        if use_word_boundaries and word_events:
+            make_ass_word_timed(word_events, voice_seconds, subtitle_file)
+        else:
+            make_ass(spoken_script, voice_seconds, subtitle_file)
         subtitle_filter = "ass=" + str(subtitle_file).replace("\\", "/").replace(":", "\\:")
         # Choix automatique d'une piste instrumentale locale, si le dépôt en fournit.
         # Sinon, création d'une ambiance instrumentale originale avec FFmpeg (aucun morceau commercial).
