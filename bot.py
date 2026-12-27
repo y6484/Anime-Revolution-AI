@@ -572,7 +572,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         )
     if not rows:
         raise RuntimeError("Aucun horodatage de sous-titre exploitable.")
-    output.write_text(header + "\\n".join(rows) + "\\n", encoding="utf-8")
+    output.write_text(header + "\n".join(rows) + "\n", encoding="utf-8")
 
 
 async def make_voice_with_word_boundaries(text, output, voice):
