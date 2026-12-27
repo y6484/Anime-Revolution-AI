@@ -80,6 +80,7 @@ def analyze_images(base_url, api_key, model, prompt, numbered_paths, timeout=150
     if not api_key:
         raise FreeModelError("FREEMODEL_API_KEY n'est pas configurée.")
     model = resolve_vision_model(base_url, api_key, model or None)
+    print(f"[FREEMODEL] Modèle vision sélectionné: {model}; endpoint={base_url.rstrip('/')}", flush=True)
 
     content = [{"type": "text", "text": prompt}]
     for number, path in numbered_paths:
@@ -132,4 +133,8 @@ def analyze_images(base_url, api_key, model, prompt, numbered_paths, timeout=150
         raise FreeModelError("FreeModel a renvoyé une réponse sans texte exploitable.") from None
     if not text:
         raise FreeModelError("FreeModel a renvoyé un texte vide.")
+    print(
+        f"[FREEMODEL] Réponse reçue: modèle={model}; images={len(numbered_paths)}; caractères={len(text)}",
+        flush=True,
+    )
     return text
