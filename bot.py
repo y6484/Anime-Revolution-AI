@@ -50,6 +50,7 @@ AUTO_ANALYSIS_DELAY = float(os.getenv("AUTO_ANALYSIS_DELAY", "5"))
 
 KEYBOARD = ReplyKeyboardMarkup([
     ["🎬 CRÉER LA VIDÉO"],
+    ["🎛️ STUDIO DE MONTAGE"],
     ["📣 PROMOUVOIR MA PAGE"],
     ["♻️ NOUVEAU RÉCAP", "🗑️ SUPPRIMER SESSION"],
     ["📤 DERNIÈRE VIDÉO", "❓ AIDE"]
@@ -383,6 +384,7 @@ async def receive_text(update, context):
     text = (update.message.text or "").strip()
     actions = {
         "🎬 CRÉER LA VIDÉO": video_command,
+        "🎛️ STUDIO DE MONTAGE": edit_menu,
         "♻️ NOUVEAU RÉCAP": reset,
         "🗑️ SUPPRIMER SESSION": delete_session,
         "📤 DERNIÈRE VIDÉO": resend_last_video,
@@ -392,8 +394,17 @@ async def receive_text(update, context):
     fn = actions.get(text)
     if fn:
         await fn(update, context)
+    elif text in {
+        "✨ Luminosité +", "🎨 Contraste +", "🌈 Saturation +", "🐢 Ralentir",
+        "⚡ Accélérer", "🔇 Sans son", "🔄 Rotation", "📱 Format vertical",
+        "✂️ Couper début/fin", "↩️ Retour"
+    }:
+        if text == "↩️ Retour":
+            await update.effective_message.reply_text("🎬 Menu principal.", reply_markup=KEYBOARD)
+        else:
+            await select_edit_action(update, context)
     elif text:
-        await reply(update, "📸 Envoie d'abord toutes les images dans l'ordre, puis appuie sur 🎬 CRÉER LA VIDÉO.")
+        await reply(update, "📸 Envoie d'abord les images dans l'ordre, puis appuie sur 🎬 CRÉER LA VIDÉO.")
 
 async def download_media(update, context, file_id, name, kind):
     s = session(update.effective_user.id)
@@ -1463,6 +1474,7 @@ async def post_init(app):
         ("start", "Démarrer le bot"),
         ("aide", "Afficher les étapes"),
         ("video", "Créer une vidéo depuis les images envoyées"),
+        ("studio", "Ouvrir le studio de montage vidéo"),
         ("renvoyer", "Renvoyer la dernière vidéo"),
         ("reset", "Préparer un nouveau récapitulatif"),
         ("supprimer_session", "Supprimer les fichiers temporaires de la session"),
@@ -1496,6 +1508,7 @@ def main():
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler("aide", help_cmd))
     app.add_handler(CommandHandler("video", video_command))
+    app.add_handler(CommandHandler("studio", edit_menu))
     app.add_handler(CommandHandler("renvoyer", resend_last_video))
     app.add_handler(CommandHandler("reset", reset))
     app.add_handler(CommandHandler("supprimer_session", delete_session))
