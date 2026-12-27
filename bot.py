@@ -23,6 +23,7 @@ import series_engine
 import video_engine
 import freemodel_client
 import animation_engine
+import music_engine
 import promo_engine
 
 TOKEN = os.getenv("TELEGRAM_BOT_TOKEN")
@@ -1135,53 +1136,40 @@ async def create_video(update, context):
         else:
             make_ass(spoken_script, voice_seconds, subtitle_file)
         subtitle_filter = "ass=" + str(subtitle_file).replace("\\", "/").replace(":", "\\:")
-        # Choix automatique d'une piste instrumentale locale, si le dépôt en fournit.
-        # Sinon, création d'une ambiance instrumentale originale avec FFmpeg (aucun morceau commercial).
-        music_candidates = []
-        for music_dir in (Path("catalogue/music"), Path("music"), Path("/app/catalogue/music")):
-            if music_dir.is_dir():
-                music_candidates.extend(
-                    p for p in music_dir.iterdir()
-                    if p.is_file() and p.suffix.lower() in {".mp3", ".m4a", ".wav", ".ogg", ".flac"}
-                )
+        # Une musique importée par l'utilisateur reste prioritaire.
+        # Sinon, le moteur compose une piste originale selon l'ambiance du récit.
         if s["music"] and Path(s["music"]).is_file():
             music_path = Path(s["music"])
-        elif music_candidates:
-            music_path = random.choice(music_candidates)
+            music_mood = "piste personnelle"
         else:
-            music_path = work / "ambient_music.wav"
-            music_seconds = max(1.0, voice_seconds)
-            fade_start = max(0.0, music_seconds - 2.5)
-            # Lit musical doux : accords harmoniques + pulsation discrète, sous la voix.
-            music_expr = (
-                "0.105*sin(2*PI*110*t)+0.078*sin(2*PI*164.81*t)+"
-                "0.062*sin(2*PI*220*t)+0.040*sin(2*PI*261.63*t)+"
-                "0.035*sin(2*PI*329.63*t)+"
-                "0.024*sin(2*PI*392*t)*sin(2*PI*0.18*t)+"
-                "0.018*sin(2*PI*493.88*t)*sin(2*PI*0.12*t)+"
-                "0.020*sin(2*PI*55*t)*exp(-mod(t\\,1.6)*3)"
+            music_path = work / "background_music.wav"
+            music_mood, music_cmd = music_engine.build_music_command(
+                spoken_script, voice_seconds, music_path
             )
-            music_src = f"aevalsrc={music_expr}:s=44100:d={music_seconds:.3f}"
-            music_cmd = [
-                "ffmpeg","-y","-threads","1","-f","lavfi","-i",music_src,
-                "-af",f"lowpass=f=5000,volume=1.0,afade=t=out:st={fade_start:.3f}:d=2.5",
-                "-c:a","pcm_s16le",str(music_path)
-            ]
             made = await asyncio.create_subprocess_exec(
-                *music_cmd,stdout=asyncio.subprocess.DEVNULL,stderr=asyncio.subprocess.PIPE
+                *music_cmd, stdout=asyncio.subprocess.DEVNULL,
+                stderr=asyncio.subprocess.PIPE
             )
             _, music_err = await made.communicate()
-            if made.returncode:
+            if made.returncode or not music_path.is_file():
                 raise RuntimeError(
-                    "Génération de la musique impossible : "
-                    + music_err.decode(errors="ignore")[-350:]
+                    "Création de la musique automatique impossible : "
+                    + music_err.decode(errors="ignore")[-500:]
                 )
-        # Mélange stable : la musique est prolongée si nécessaire puis coupée
-        # exactement à la durée de la narration. Aucun bouclage infini d'entrée.
+        print(
+            f"[MUSIC_ENGINE] Ambiance sélectionnée : {music_mood}; "
+            f"durée={voice_seconds:.2f}s; musique synchronisée à la narration.",
+            flush=True,
+        )
+        # La musique est calée sur la durée de la narration et automatiquement
+        # atténuée dès que la voix parle (sidechain), puis remontée dans les pauses.
         audio_mix = (
             f"[1:a]anull[voice];"
-            f"[2:a]volume=0.38,apad,atrim=0:{voice_seconds:.3f},asetpts=PTS-STARTPTS[music];"
-            f"[voice][music]amix=inputs=2:duration=first:dropout_transition=2[a]"
+            f"[2:a]volume=0.34,apad,atrim=0:{voice_seconds:.3f},"
+            f"asetpts=PTS-STARTPTS[bg];"
+            f"[bg][voice]sidechaincompress=threshold=0.035:ratio=8:"
+            f"attack=18:release=380[ducked];"
+            f"[voice][ducked]amix=inputs=2:duration=first:dropout_transition=2[a]"
         )
         args = ["ffmpeg","-y","-threads","1","-filter_threads","1","-i",str(joined),"-i",str(voice),"-i",str(music_path)]
         args += ["-filter_complex",audio_mix,"-map","0:v","-map","[a]"]
