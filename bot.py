@@ -482,11 +482,31 @@ async def ai_script(update, context, automatic=False, create_after=False):
     if not GEMINI_KEY:
         await reply(update, "La fonction IA nécessite GEMINI_API_KEY dans les variables secrètes de l'hébergeur.")
         return
-    status = await update.effective_message.reply_text("🤖 Analyse IA en cours…")
-    target_min_words = max(100, min(600, len(images) * 20))
-    target_max_words = max(160, min(900, len(images) * 30))
-    parts = [{"text": f"""Tu es un analyste visuel de manga/manhwa et un scénariste-narrateur professionnel.
-Les images jointes sont des cases ou pages successives, dans leur ordre de lecture.
+
+    status = await update.effective_message.reply_text("🤖 Analyse visuelle des cases en cours…")
+    batch_size = 10
+    batch_scripts = []
+    previous_story = ""
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent?key={GEMINI_KEY}"
+
+    def ask(payload):
+        req = urllib.request.Request(
+            url, data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json"}
+        )
+        with urllib.request.urlopen(req, timeout=120) as response:
+            return json.loads(response.read())
+
+    try:
+        for batch_start in range(0, len(images), batch_size):
+            group = images[batch_start:batch_start + batch_size]
+            first_number = batch_start + 1
+            last_number = batch_start + len(group)
+            min_words = max(25, len(group) * 18)
+            max_words = max(45, len(group) * 28)
+            prompt = f"""Tu es un analyste visuel de manga/manhwa et un scénariste-narrateur professionnel.
+Tu reçois les images successives {first_number} à {last_number}, dans l'ordre de lecture.
+Histoire racontée dans les lots précédents (ne la répète pas) : {previous_story[-1200:] or "(début du récit)"}.
 
 MISSION — COMPRENDRE LES SCÈNES PAR L'IMAGE :
 1. Analyse chaque image même si elle ne contient aucun texte, aucune bulle ou aucun dialogue.
@@ -498,56 +518,82 @@ MISSION — COMPRENDRE LES SCÈNES PAR L'IMAGE :
 7. Reconstitue la continuité entre les images : qui agit, dans quel ordre, sur qui ou quoi, et quelles conséquences sont réellement montrées.
 8. Les bulles et effets sonores sont des indices complémentaires, jamais la seule source. Une image silencieuse doit aussi être analysée visuellement.
 9. Sépare les faits des hypothèses. N'invente aucun nom, pouvoir, événement, intention ou lien. Si un détail est incertain, reste neutre.
-10. Utilise toutes les images dans l'ordre, sans sauter les transitions ni mélanger les personnages.
-- Organise la narration en exactement {len(images)} segments successifs, un segment par image, dans l'ordre.
-- Commence chaque segment par un marqueur seul sur sa ligne : [IMAGE 1], [IMAGE 2], etc. Chaque segment raconte uniquement les événements visibles dans l'image correspondante.
+10. Utilise toutes les images de ce lot dans l'ordre, sans sauter les transitions ni mélanger les personnages.
+
+FORMAT OBLIGATOIRE :
+- Écris exactement {len(group)} segments, un par image.
+- Les marqueurs doivent être exactement et dans l'ordre : {", ".join(f"[IMAGE {first_number + i}]" for i in range(len(group)))}.
+- Place chaque marqueur seul sur sa ligne, puis écris le passage correspondant à cette image.
+- Ne fusionne pas deux images dans un seul segment et n'oublie aucun marqueur.
 
 NARRATION :
-- Raconte une histoire fluide et captivante, pas une liste de cases ni une description d'images.
+- Français naturel, captivant et fluide ; raconte l'histoire, pas une liste de descriptions.
 - Explique les actions, leurs conséquences et les enjeux avec des transitions naturelles.
-- Prononce le nom exact des personnages reconnus visuellement, dès leur première apparition utile, puis conserve ces noms de façon cohérente.
+- Prononce les noms exacts des personnages reconnus visuellement, sans les inventer.
 - Ne recopie pas les dialogues. Ne dis jamais « on voit » ou « sur cette image ».
-- Ne remplis pas le récit avec des descriptions de vêtements, couleurs, cadrages ou décors.
-- Chaque segment doit être une phrase ou un court passage autonome, facile à synchroniser avec son image.
-- Commence par une accroche liée à un événement réellement présent et termine sur une conséquence ou un suspense soutenu par les images.
-- Français naturel, sans répétitions ni commentaire méta sur la narration, la vidéo ou l'IA.
-- Écris entre {target_min_words} et {target_max_words} mots.
-- Retourne uniquement la narration, sans titre, puces, analyse interne ni commentaire.
+- Évite les descriptions inutiles de vêtements, couleurs, cadrages et décors.
+- Chaque segment doit être assez court pour être synchronisé avec son image.
+- {"La première phrase doit accrocher le spectateur à partir d'un événement réellement visible." if batch_start == 0 else "Continue directement le récit sans refaire l'introduction."}
+- {"Termine sur une conséquence ou un suspense soutenu par les images." if batch_start + len(group) >= len(images) else "Ne conclus pas l'histoire : le récit continue dans le lot suivant."}
+- Écris entre {min_words} et {max_words} mots pour ce lot.
+- Retourne uniquement les segments, sans titre, analyse interne ni commentaire."""
 
-Effectue mentalement une lecture visuelle complète de toutes les images avant d'écrire. Ne te limite jamais aux bulles."""}]
-    for index, path in enumerate(images[:MAX_PHOTOS], 1):
-        raw = await asyncio.to_thread(path.read_bytes)
-        parts.append({"text": f"Image {index}, dans l'ordre d'envoi :" })
-        parts.append({"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(raw).decode()}})
-    payload = json.dumps({"contents":[{"parts":parts}]}).encode()
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent?key={GEMINI_KEY}"
-    def ask():
-        req = urllib.request.Request(url, data=payload, headers={"Content-Type":"application/json"})
-        with urllib.request.urlopen(req, timeout=75) as r:
-            return json.loads(r.read())
-    try:
-        # Gemini peut renvoyer 503 lors d'un pic de trafic.
-        # Réessayer progressivement, sans relancer les erreurs de quota 429.
-        result = None
-        for attempt, delay in enumerate((0, 4, 10, 20), 1):
-            if delay:
-                await status.edit_text(f"🤖 Serveur IA momentanément chargé. Nouvelle tentative {attempt}/4…")
-                await asyncio.sleep(delay)
-            try:
-                result = await asyncio.to_thread(ask)
-                break
-            except urllib.error.HTTPError as retry_error:
-                if retry_error.code not in (500, 502, 503, 504) or attempt == 4:
-                    raise
-        if result is None:
-            raise RuntimeError("Gemini n'a pas renvoyé de réponse après plusieurs tentatives.")
-        s["script"] = result["candidates"][0]["content"]["parts"][0]["text"].strip()[:MAX_SCRIPT]
+            parts = [{"text": prompt}]
+            for image_number, path in enumerate(group, first_number):
+                raw = await asyncio.to_thread(path.read_bytes)
+                parts.append({"text": f"Image {image_number}, dans l'ordre de lecture :"})
+                parts.append({
+                    "inline_data": {
+                        "mime_type": "image/jpeg",
+                        "data": base64.b64encode(raw).decode("ascii")
+                    }
+                })
+            payload = {"contents": [{"parts": parts}]}
+
+            result = None
+            for attempt, delay in enumerate((0, 4, 10, 20), 1):
+                if delay:
+                    await status.edit_text(
+                        f"🤖 Analyse des cases {first_number}–{last_number}/{len(images)} — "
+                        f"nouvelle tentative {attempt}/4…"
+                    )
+                    await asyncio.sleep(delay)
+                try:
+                    result = await asyncio.to_thread(ask, payload)
+                    break
+                except urllib.error.HTTPError as retry_error:
+                    if retry_error.code not in (500, 502, 503, 504) or attempt == 4:
+                        raise
+            if result is None:
+                raise RuntimeError("Gemini n'a pas répondu après plusieurs tentatives.")
+
+            batch_text = "".join(
+                part.get("text", "")
+                for part in result["candidates"][0]["content"]["parts"]
+            ).strip()
+            if not batch_text:
+                raise RuntimeError(f"Gemini a renvoyé un lot vide ({first_number}–{last_number}).")
+            batch_scripts.append(batch_text)
+            previous_story = (previous_story + "\n" + batch_text).strip()
+            await status.edit_text(
+                f"🤖 Analyse visuelle terminée : {last_number}/{len(images)} cases."
+            )
+
+        s["script"] = "\n\n".join(batch_scripts).strip()[:MAX_SCRIPT]
         persist_script(s)
         if create_after:
-            await status.edit_text("✅ Narration créée. Préparation de la voix et du montage…")
+            await status.edit_text("✅ Analyse terminée. Préparation de la voix et du montage…")
             await create_video(update, context)
             return
-        await status.edit_text("✅ Résumé et narration prêts ! Relis le texte.\n\n" + s["script"][:3500] + "\n\nTu peux modifier le texte avec ✍️ NARRATION.", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🎬 CRÉER LA VIDÉO", callback_data="make_video")], [InlineKeyboardButton("✍️ MODIFIER LA NARRATION", callback_data="edit_story")]]))
+        await status.edit_text(
+            "✅ Analyse et narration prêtes ! Relis le texte.\n\n"
+            + s["script"][:3500]
+            + "\n\nTu peux modifier le texte avec ✍️ NARRATION.",
+            reply_markup=InlineKeyboardMarkup([
+                [InlineKeyboardButton("🎬 CRÉER LA VIDÉO", callback_data="make_video")],
+                [InlineKeyboardButton("✍️ MODIFIER LA NARRATION", callback_data="edit_story")]
+            ])
+        )
     except urllib.error.HTTPError as e:
         try:
             raw_error = e.read().decode("utf-8", errors="replace")
@@ -557,7 +603,7 @@ Effectue mentalement une lecture visuelle complète de toutes les images avant d
             detail = "Réponse du fournisseur IA illisible."
         await status.edit_text(f"Erreur IA Google (HTTP {e.code}) : {str(detail)[:500]}")
     except Exception as e:
-        await status.edit_text(f"Erreur IA : {type(e).__name__} — {str(e)[:300]}")
+        await status.edit_text(f"Erreur IA : {type(e).__name__} — {str(e)[:400]}")
 
 def make_ass(script, total_seconds, output):
     """Sous-titres karaoke lisibles, bas d'écran, avec surbrillance mot par mot."""
