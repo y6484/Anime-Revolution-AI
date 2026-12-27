@@ -151,7 +151,7 @@ def build_music_command(script, seconds, output, scene_boundaries=None):
             f"if(lt(t\\,{point + 0.24:.4f})\\,1\\,0)"
         )
     accent_layer = ("+(" + ")+(".join(accents) + ")") if accents else ""
-    music_expr = f"({pad})+({arp})+({bass})+({kick})+({snare}){accent_layer}
+    music_expr = f"({pad})+({arp})+({bass})+({kick})+({snare}){accent_layer}"
     fade_start = max(0.0, float(seconds) - min(3.0, float(seconds) / 4))
     command = [
         "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
