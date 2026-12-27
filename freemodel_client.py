@@ -17,7 +17,7 @@ class FreeModelError(RuntimeError):
     """A provider/API error safe to display without exposing credentials."""
 
 
-def _image_data_url(path, max_side=1400, quality=82):
+def _image_data_url(path, max_side=1024, quality=76):
     with Image.open(path) as source:
         image = ImageOps.exif_transpose(source).convert("RGB")
         image.thumbnail((max_side, max_side), Image.Resampling.LANCZOS)
@@ -75,7 +75,7 @@ def resolve_vision_model(base_url, api_key, preferred=None):
     return vision[0]["id"]
 
 
-def analyze_images(base_url, api_key, model, prompt, numbered_paths, timeout=150):
+def analyze_images(base_url, api_key, model, prompt, numbered_paths, timeout=300):
     """Send ordered manga panels to an OpenAI-compatible vision chat endpoint."""
     if not api_key:
         raise FreeModelError("FREEMODEL_API_KEY n'est pas configurée.")
@@ -91,6 +91,10 @@ def analyze_images(base_url, api_key, model, prompt, numbered_paths, timeout=150
         })
 
     endpoint = base_url.rstrip("/") + "/chat/completions"
+    print(
+        f"[FREEMODEL] Envoi de {len(numbered_paths)} image(s) à {model}; délai maximal=300s",
+        flush=True,
+    )
     payload = {
         "model": model,
         "messages": [{"role": "user", "content": content}],
