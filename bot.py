@@ -29,7 +29,7 @@ TOKEN = os.getenv("TELEGRAM_BOT_TOKEN")
 GEMINI_KEY = os.getenv("GEMINI_API_KEY")
 FREEMODEL_KEY = os.getenv("FREEMODEL_API_KEY")
 FREEMODEL_BASE_URL = os.getenv("FREEMODEL_BASE_URL", "https://freemodel.in/v1")
-FREEMODEL_MODEL = os.getenv("FREEMODEL_VISION_MODEL", os.getenv("FREEMODEL_MODEL", "gpt-4o-mini"))
+FREEMODEL_MODEL = os.getenv("FREEMODEL_VISION_MODEL", os.getenv("FREEMODEL_MODEL"))
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
 GEMINI_IMAGE_MODEL = os.getenv("GEMINI_IMAGE_MODEL", "gemini-3.1-flash-image")
 DATA = Path(os.getenv("DATA_DIR", "./data"))
@@ -587,7 +587,7 @@ NARRATION :
                     if retry_error.code not in (500, 502, 503, 504) or attempt == 4:
                         raise
             if result is None:
-                raise RuntimeError("Gemini n'a pas répondu après plusieurs tentatives.")
+                raise RuntimeError("Le fournisseur IA n'a pas répondu après plusieurs tentatives.")
 
             if FREEMODEL_KEY:
                 batch_text = str(result.get("freemodel_text", "")).strip()
@@ -597,7 +597,7 @@ NARRATION :
                     for part in result["candidates"][0]["content"]["parts"]
                 ).strip()
             if not batch_text:
-                raise RuntimeError(f"Gemini a renvoyé un lot vide ({first_number}–{last_number}).")
+                raise RuntimeError(f"Le fournisseur IA a renvoyé un lot vide ({first_number}–{last_number}).")
             batch_scripts.append(batch_text)
             previous_story = (previous_story + "\n" + batch_text).strip()
             await status.edit_text(
