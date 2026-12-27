@@ -424,6 +424,8 @@ MISSION — COMPRENDRE LES SCÈNES PAR L'IMAGE :
 5. Les bulles et effets sonores sont des indices complémentaires, jamais la seule source. Une case silencieuse doit aussi être analysée visuellement.
 6. Sépare les faits des hypothèses. N'invente aucun nom, pouvoir, événement, intention ou lien. Si un détail est incertain, reste neutre.
 7. Utilise toutes les images dans l'ordre, sans sauter les transitions ni mélanger les personnages.
+- Organise la narration en exactement {len(images)} segments successifs, un segment par image, dans l'ordre.
+- Commence chaque segment par un marqueur seul sur sa ligne : [IMAGE 1], [IMAGE 2], etc. Chaque segment raconte l'action correspondant à cette image.
 
 NARRATION :
 - Raconte une histoire fluide et captivante, pas une liste de cases ni une description d'images.
@@ -482,7 +484,8 @@ Effectue mentalement une lecture visuelle complète de toutes les images avant d
 
 def make_ass(script, total_seconds, output):
     """Sous-titres karaoke lisibles, bas d'écran, avec surbrillance mot par mot."""
-    words = re.findall(r"\S+", (script or "").upper()) or ["ANIME RÉVOLUTION"]
+    clean_script = re.sub(r"(?im)^\s*\[IMAGE\s+\d+\]\s*", "", script or "")
+    words = re.findall(r"\S+", clean_script.upper()) or ["ANIME RÉVOLUTION"]
     groups = [words[i:i+3] for i in range(0, len(words), 3)]
     weights = [sum(max(2, len(word.strip(".,!?;:"))) for word in group) for group in groups]
     total_weight = max(1, sum(weights))
@@ -693,6 +696,43 @@ async def make_voice(text, output, voice):
         "Toutes les voix de secours ont échoué. " + " | ".join(failures)
     )
 
+def split_narration_for_media(script, count):
+    """Split the story into ordered voice segments, one per visual."""
+    count = max(1, int(count))
+    text = (script or "").strip()
+    marked = re.split(r"(?im)^\s*\[IMAGE\s+\d+\]\s*", text)
+    if len(marked) > 1:
+        segments = [part.strip() for part in marked if part.strip()]
+        if len(segments) == count:
+            return segments
+        if segments:
+            text = " ".join(segments)
+    sentences = [part.strip() for part in re.split(r"(?<=[.!?])\s+", text) if part.strip()]
+    if len(sentences) >= count:
+        groups, cursor = [], 0
+        for index in range(count):
+            remaining_groups = count - index
+            remaining = len(sentences) - cursor
+            if remaining_groups == 1:
+                take = remaining
+            else:
+                target = sum(len(x.split()) for x in sentences[cursor:]) / remaining_groups
+                take, words = 0, 0
+                while take < remaining - (remaining_groups - 1):
+                    words += len(sentences[cursor + take].split())
+                    take += 1
+                    if words >= target:
+                        break
+            groups.append(" ".join(sentences[cursor:cursor + take]))
+            cursor += take
+        return groups
+    words = text.split()
+    if not words:
+        raise RuntimeError("La narration est vide.")
+    return [" ".join(words[round(i * len(words) / count):round((i + 1) * len(words) / count)]) or words[-1]
+            for i in range(count)]
+
+
 def with_call_to_action(script):
     """Append the channel subscription outro once, so voice and subtitles both include it."""
     narration = (script or "").strip()
@@ -769,22 +809,37 @@ async def create_video(update, context):
             )
         # Ne consommer la synthèse vocale qu'après validation des fichiers.
         voice = work / "voice.wav"
-        stage = "génération de la voix"
+        stage = "synchronisation de la narration par image"
         spoken_script = with_call_to_action(s["script"])
-        await make_voice(spoken_script, voice, s["voice"])
+        narration_segments = split_narration_for_media(spoken_script, len(media))
+        voice_parts, media_durations = [], []
+        for segment_index, segment_text in enumerate(narration_segments):
+            raw_voice = work / f"voice_raw_{segment_index:03d}.wav"
+            clean_voice = work / f"voice_{segment_index:03d}.wav"
+            await make_voice(segment_text, raw_voice, s["voice"])
+            normalize = await asyncio.create_subprocess_exec(
+                "ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-threads", "1",
+                "-i", str(raw_voice), "-ac", "1", "-ar", "24000", "-c:a", "pcm_s16le",
+                str(clean_voice), stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE
+            )
+            _, normalize_error = await normalize.communicate()
+            if normalize.returncode or not clean_voice.is_file():
+                raise RuntimeError("Normalisation audio impossible : " + normalize_error.decode(errors="ignore")[-350:])
+            media_durations.append(duration(clean_voice))
+            voice_parts.append(clean_voice)
+        voice_concat = work / "voice_list.txt"
+        voice_concat.write_text("".join(f"file '{part.as_posix()}'\\n" for part in voice_parts), encoding="utf-8")
+        concat_voice = await asyncio.create_subprocess_exec(
+            "ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-threads", "1",
+            "-f", "concat", "-safe", "0", "-i", str(voice_concat), "-c:a", "pcm_s16le",
+            str(voice), stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE
+        )
+        _, concat_error = await concat_voice.communicate()
+        if concat_voice.returncode or not voice.is_file():
+            raise RuntimeError("Assemblage de la voix impossible : " + concat_error.decode(errors="ignore")[-350:])
         voice_seconds = duration(voice)
         if voice_seconds > MAX_VIDEO_SECONDS:
             raise RuntimeError(f"narration trop longue ({voice_seconds/60:.1f} min). Limite : {MAX_VIDEO_SECONDS/60:.0f} min.")
-        # Répartir la durée selon la quantité de narration associée à chaque image.
-        # Cela évite que toutes les images défilent à la même vitesse malgré des phrases inégales.
-        spoken_words = spoken_script.split()
-        word_total = max(1, len(spoken_words))
-        media_durations = []
-        for media_index in range(len(media)):
-            word_start = round(media_index * word_total / len(media))
-            word_end = round((media_index + 1) * word_total / len(media))
-            word_count = max(1, word_end - word_start)
-            media_durations.append(voice_seconds * word_count / word_total)
         for i, src in enumerate(media):
             per = max(0.1, media_durations[i])
             stage = f"encodage du média {i+1}/{len(media)}"
