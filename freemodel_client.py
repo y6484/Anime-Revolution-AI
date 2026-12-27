@@ -8,6 +8,7 @@ import io
 import json
 import urllib.error
 import urllib.request
+from functools import lru_cache
 
 from PIL import Image, ImageOps
 
@@ -26,12 +27,59 @@ def _image_data_url(path, max_side=1400, quality=82):
     return "data:image/jpeg;base64," + encoded
 
 
+
+@lru_cache(maxsize=8)
+def _catalogue(base_url, api_key):
+    """Read the account-visible model list once and keep only its metadata in memory."""
+    request = urllib.request.Request(
+        base_url.rstrip("/") + "/models",
+        headers={"Authorization": "Bearer " + api_key, "Accept": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=30) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+        return payload.get("data", [])
+    except urllib.error.HTTPError as exc:
+        if exc.code == 403:
+            raise FreeModelError(
+                "La clé FreeModel doit avoir le droit models:read pour choisir automatiquement un modèle vision."
+            ) from None
+        raise FreeModelError(f"Lecture du catalogue FreeModel impossible (HTTP {exc.code}).") from None
+    except Exception as exc:
+        raise FreeModelError(f"Lecture du catalogue FreeModel impossible ({type(exc).__name__}).") from None
+
+
+def resolve_vision_model(base_url, api_key, preferred=None):
+    """Choose an account-visible model whose capabilities include vision."""
+    models = _catalogue(base_url, api_key)
+    vision = [
+        item for item in models
+        if item.get("type", "chat") == "chat"
+        and "vision" in (item.get("capabilities") or [])
+        and item.get("id")
+    ]
+    if preferred:
+        match = next((item for item in vision if item.get("id") == preferred), None)
+        if match:
+            return preferred
+        raise FreeModelError(
+            f"Le modèle '{preferred}' n'est pas disponible avec la capacité vision. "
+            "Choisis un identifiant marqué vision dans le catalogue FreeModel."
+        )
+    if not vision:
+        raise FreeModelError("Aucun modèle compatible vision n'est disponible pour cette clé FreeModel.")
+    vision.sort(key=lambda item: (
+        (item.get("pricing") or {}).get("input_per_1k", float("inf")),
+        (item.get("pricing") or {}).get("output_per_1k", float("inf")),
+    ))
+    return vision[0]["id"]
+
+
 def analyze_images(base_url, api_key, model, prompt, numbered_paths, timeout=150):
     """Send ordered manga panels to an OpenAI-compatible vision chat endpoint."""
     if not api_key:
         raise FreeModelError("FREEMODEL_API_KEY n'est pas configurée.")
-    if not model:
-        raise FreeModelError("FREEMODEL_VISION_MODEL doit désigner un modèle compatible vision.")
+    model = resolve_vision_model(base_url, api_key, model or None)
 
     content = [{"type": "text", "text": prompt}]
     for number, path in numbered_paths:
