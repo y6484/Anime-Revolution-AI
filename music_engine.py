@@ -94,8 +94,8 @@ def _if_chain(index_expr, values):
     return result
 
 
-def build_music_command(script, seconds, output):
-    """Build an original instrumental arrangement exactly matching the narration."""
+def build_music_command(script, seconds, output, scene_boundaries=None):
+    """Build an original score matched to narration length and visual cut points."""
     mood = detect_mood(script)
     profile = PROFILES[mood]
     bpm = profile["bpm"]
@@ -137,8 +137,21 @@ def build_music_command(script, seconds, output):
         f"{0.025 * energy:.5f}*exp(-mod(t+"
         f"{beat:.6f}\\,{beat*2:.6f})*34)*sin(2*PI*175*t)"
     )
-    # A short, quiet accent at each visual boundary makes the score follow cuts.
-    music_expr = f"({pad})+({arp})+({bass})+({kick})+({snare})"
+    # A quiet musical accent lands on each visual cut without creating a loud impact.
+    accents = []
+    for boundary in (scene_boundaries or []):
+        point = max(0.0, float(boundary))
+        if point >= float(seconds) - 0.05:
+            continue
+        elapsed = f"max(0\\,t-{point:.4f})"
+        accents.append(
+            f"0.014*exp(-({elapsed})*18)*"
+            f"sin(2*PI*(145+220*({elapsed}))*({elapsed}))*"
+            f"if(gte(t\\,{point:.4f})\\,1\\,0)*"
+            f"if(lt(t\\,{point + 0.24:.4f})\\,1\\,0)"
+        )
+    accent_layer = ("+(" + ")+(".join(accents) + ")") if accents else ""
+    music_expr = f"({pad})+({arp})+({bass})+({kick})+({snare}){accent_layer}
     fade_start = max(0.0, float(seconds) - min(3.0, float(seconds) / 4))
     command = [
         "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
