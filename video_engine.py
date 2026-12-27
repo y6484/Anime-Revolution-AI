@@ -117,11 +117,19 @@ class VideoEngine:
             raise ValueError(f"image illisible ({type(exc).__name__})") from exc
 
     def image_command(self, source, index, seconds, output):
-        """Render a perfectly still manga page; no zoompan means no crop-coordinate jitter."""
+        """Render a centered, smooth zoom for each manga panel without moving crop jitter."""
         source = self.prepare_image(source, index)
         frames = max(2, round(float(seconds) * self.fps))
+        zoom_amount = max(0.0, min(self.zoom, 0.20))
+        # Slightly oversize the still first so zoompan has room to crop while
+        # keeping the delivered frame at the exact 9:16 output dimensions.
+        scaled_width = round(self.width * (1.0 + zoom_amount))
+        scaled_height = round(self.height * (1.0 + zoom_amount))
         vf = (
-            f"scale={self.width}:{self.height}:flags=lanczos,"
+            f"scale={scaled_width}:{scaled_height}:flags=lanczos,"
+            f"zoompan=z='1+{zoom_amount:.4f}*on/{max(1, frames - 1)}':"
+            "x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':"
+            f"d=1:s={self.width}x{self.height}:fps={self.fps},"
             "setsar=1,format=yuv420p"
         )
         return [
