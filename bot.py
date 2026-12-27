@@ -1180,7 +1180,7 @@ async def create_video(update, context):
         # exactement à la durée de la narration. Aucun bouclage infini d'entrée.
         audio_mix = (
             f"[1:a]anull[voice];"
-            f"[2:a]volume=0.16,apad,atrim=0:{voice_seconds:.3f},asetpts=PTS-STARTPTS[music];"
+            f"[2:a]volume=0.38,apad,atrim=0:{voice_seconds:.3f},asetpts=PTS-STARTPTS[music];"
             f"[voice][music]amix=inputs=2:duration=first:dropout_transition=2[a]"
         )
         args = ["ffmpeg","-y","-threads","1","-filter_threads","1","-i",str(joined),"-i",str(voice),"-i",str(music_path)]
