@@ -828,7 +828,7 @@ async def create_video(update, context):
             media_durations.append(duration(clean_voice))
             voice_parts.append(clean_voice)
         voice_concat = work / "voice_list.txt"
-        voice_concat.write_text("".join(f"file '{part.as_posix()}'\\n" for part in voice_parts), encoding="utf-8")
+        voice_concat.write_text("".join(f"file '{part.as_posix()}'\n" for part in voice_parts), encoding="utf-8")
         concat_voice = await asyncio.create_subprocess_exec(
             "ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-threads", "1",
             "-f", "concat", "-safe", "0", "-i", str(voice_concat), "-c:a", "pcm_s16le",
