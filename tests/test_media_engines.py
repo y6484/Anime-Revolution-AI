@@ -41,6 +41,8 @@ class MediaEngineTests(unittest.TestCase):
         command = engine.image_command(source, 0, 1.0, self.work / "clip.mp4")
         joined = " ".join(command)
         self.assertIn("360x640", joined)
+        self.assertTrue(command[command.index("-vf") + 1].startswith("zoompan="))
+        self.assertIn("z='1+0.0400*on/", command[command.index("-vf") + 1])
         self.assertIn("threads=1", joined)
         self.assertIn("-frames:v", command)
 
