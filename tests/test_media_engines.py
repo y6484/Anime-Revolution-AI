@@ -1,0 +1,121 @@
+import asyncio
+import json
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+from PIL import Image
+
+import music_engine
+import audio_engine
+from video_engine import VideoEngine
+
+
+FFMPEG = shutil.which("ffmpeg")
+FFPROBE = shutil.which("ffprobe")
+
+
+@unittest.skipUnless(FFMPEG and FFPROBE, "FFmpeg/ffprobe are required")
+class MediaEngineTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.work = Path(self.temp.name)
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def test_prepare_image_keeps_exact_vertical_canvas(self):
+        source = self.work / "manga_page.png"
+        Image.new("RGB", (1200, 800), (220, 220, 220)).save(source)
+        engine = VideoEngine(self.work, width=360, height=640, fps=8, zoom=0.04)
+        prepared = engine.prepare_image(source, 0)
+        with Image.open(prepared) as result:
+            self.assertEqual(result.size, (360, 640))
+
+    def test_image_command_has_bounded_cpu_and_vertical_output(self):
+        source = self.work / "page.png"
+        Image.new("RGB", (500, 800), (30, 60, 90)).save(source)
+        engine = VideoEngine(self.work, width=360, height=640, fps=8, zoom=0.04)
+        command = engine.image_command(source, 0, 1.0, self.work / "clip.mp4")
+        joined = " ".join(command)
+        self.assertIn("360x640", joined)
+        self.assertIn("threads=1", joined)
+        self.assertIn("-frames:v", command)
+
+    def test_music_engine_creates_a_valid_audio_file(self):
+        output = self.work / "music.wav"
+        mood, command = music_engine.build_music_command(
+            "Un combat décisif commence", 2.0, output
+        )
+        self.assertEqual(mood, "action")
+        self.assertNotIn("aevalsrc", " ".join(command))
+        result = subprocess.run(command, capture_output=True, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stderr.decode(errors="replace")[-1500:])
+        self.assertTrue(output.is_file())
+        self.assertGreater(output.stat().st_size, 1000)
+
+    def test_voice_and_music_audio_graphs_render(self):
+        for output_name, sidechain in (("mixed_sidechain.wav", True), ("mixed_fallback.wav", False)):
+            output = self.work / output_name
+            graph = audio_engine.build_audio_filter(1.5, sidechain=sidechain)
+            command = [
+                FFMPEG, "-y", "-hide_banner", "-loglevel", "error",
+                "-f", "lavfi", "-i", "color=c=black:s=16x16:r=1:d=1.5",
+                "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=24000:duration=1.5",
+                "-f", "lavfi", "-i", "sine=frequency=220:sample_rate=22050:duration=1.5",
+                "-filter_complex", graph, "-map", "[a]", "-t", "1.5",
+                "-c:a", "pcm_s16le", str(output),
+            ]
+            result = subprocess.run(command, capture_output=True, timeout=30)
+            self.assertEqual(result.returncode, 0, result.stderr.decode(errors="replace")[-2000:])
+            self.assertTrue(output.is_file())
+            self.assertGreater(output.stat().st_size, 1000)
+
+    def test_ffmpeg_renders_a_short_vertical_clip(self):
+        source = self.work / "page.png"
+        output = self.work / "clip.mp4"
+        Image.new("RGB", (500, 800), (100, 80, 60)).save(source)
+        engine = VideoEngine(self.work, width=360, height=640, fps=8, zoom=0.04)
+        asyncio.run(engine.run(engine.image_command(source, 0, 1.0, output), "test"))
+        probe = subprocess.run(
+            [FFPROBE, "-v", "error", "-select_streams", "v:0",
+             "-show_entries", "stream=width,height", "-of", "json", str(output)],
+            capture_output=True, text=True, timeout=20
+        )
+        self.assertEqual(probe.returncode, 0, probe.stderr)
+        stream = json.loads(probe.stdout)["streams"][0]
+        self.assertEqual((stream["width"], stream["height"]), (360, 640))
+        self.assertGreater(output.stat().st_size, 1000)
+
+
+class BotWiringTests(unittest.TestCase):
+    def test_core_commands_and_media_handlers_are_registered(self):
+        source = (Path(__file__).resolve().parents[1] / "bot.py").read_text(encoding="utf-8")
+        for expected in (
+            'CommandHandler("manga", manga_command)',
+            'CommandHandler("continue", continue_command)',
+            'CommandHandler("series", series_list_command)',
+            'CommandHandler("video", video_command)',
+            'MessageHandler(filters.PHOTO, receive_photo)',
+            'MessageHandler(filters.VIDEO, receive_video)',
+            'MessageHandler(filters.AUDIO | filters.VOICE, receive_audio)',
+            'CallbackQueryHandler(on_video_choice',
+        ):
+            with self.subTest(expected=expected):
+                self.assertIn(expected, source)
+
+    def test_daily_limit_and_female_default_are_configured(self):
+        source = (Path(__file__).resolve().parents[1] / "bot.py").read_text(encoding="utf-8")
+        self.assertIn('DAILY_VIDEO_LIMIT = max(1, int(os.getenv("DAILY_VIDEO_LIMIT", "2")))', source)
+        self.assertIn('"voice": os.getenv("DEFAULT_TTS_VOICE", "female").lower()', source)
+        self.assertIn("record_video_creation(uid)", source)
+        self.assertIn("audio_engine.build_audio_filter(voice_seconds, sidechain=True)", source)
+        self.assertIn("PHOTO_ANALYSIS_TASKS[uid] = context.application.create_task(", source)
+        self.assertIn('"analysis_version": 0', source)
+
+
+
+if __name__ == "__main__":
+    unittest.main()

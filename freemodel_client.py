@@ -50,22 +50,15 @@ def _catalogue(base_url, api_key):
 
 
 def resolve_vision_model(base_url, api_key, preferred=None):
-    """Choose an account-visible model whose capabilities include vision."""
+    """Use an explicitly configured model directly; auto-discover only when omitted."""
+    if preferred:
+        return str(preferred).strip()
     models = _catalogue(base_url, api_key)
     vision = [
         item for item in models
         if item.get("type", "chat") == "chat"
         and "vision" in (item.get("capabilities") or [])
-        and item.get("id")
     ]
-    if preferred:
-        match = next((item for item in vision if item.get("id") == preferred), None)
-        if match:
-            return preferred
-        raise FreeModelError(
-            f"Le modèle '{preferred}' n'est pas disponible avec la capacité vision. "
-            "Choisis un identifiant marqué vision dans le catalogue FreeModel."
-        )
     if not vision:
         raise FreeModelError("Aucun modèle compatible vision n'est disponible pour cette clé FreeModel.")
     vision.sort(key=lambda item: (
@@ -73,7 +66,6 @@ def resolve_vision_model(base_url, api_key, preferred=None):
         (item.get("pricing") or {}).get("output_per_1k", float("inf")),
     ))
     return vision[0]["id"]
-
 
 def analyze_images(base_url, api_key, model, prompt, numbered_paths, timeout=300):
     """Send ordered manga panels to an OpenAI-compatible vision chat endpoint."""

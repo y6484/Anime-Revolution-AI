@@ -18,22 +18,22 @@ Tu peux aussi lancer `/ia` manuellement. Configure `FREEMODEL_API_KEY` et un mod
 - Menu Telegram permanent.
 - Importation jusqu'à 30 photos par projet.
 - Importation de vidéos MP4/MOV/MKV/WebM et de fichiers audio.
-- Analyse des images envoyées dans leur ordre avec Gemini (clé API requise).
+- Analyse des images dans leur ordre avec FreeModel en priorité ; Gemini est utilisé en secours uniquement si sa clé est configurée.
+- Les images originales ne sont chargées et encodées pour Gemini que si FreeModel échoue, afin de réduire la mémoire consommée.
 - Narration française modifiable.
 - Choix de voix masculine ou féminine selon les moteurs vocaux disponibles.
 - Création de vidéo MP4 avec narration et sous-titres incrustés en bas.
 - Musique de fond facultative, mixée moins fort que la narration.
-- Montage photo avec mouvement léger, transitions par assemblage et export vertical 720p par défaut, 24 images/seconde et assemblage sans transitions xfade pour limiter la RAM.
+- Montage photo avec mouvement léger, transitions par assemblage et export vertical 720p par défaut, 30 images/seconde et assemblage sans transitions xfade pour limiter la RAM.
 - Export 1080p sélectionnable, mais déconseillé sur un serveur de 2 Go.
 - Studio de modification vidéo : luminosité, contraste, saturation, ralenti, accélération, rotation, format vertical, suppression du son et découpage.
-- Création d'un chapitre manga PDF : jusqu'à 30 images, couverture, une image par page, numérotation.
 - Historique des exports avec SQLite.
 - Une seule tâche lourde à la fois par utilisateur.
 - Données conservées dans `DATA_DIR`.
 
 ## Commandes
 
-`/start`, `/aide`, `/texte`, `/ia`, `/creer`, `/edit`, `/pdf`, `/qualite`, `/voix`, `/musique`, `/medias`, `/projets`, `/reset`, `/version`.
+`/start`, `/aide`, `/video`, `/analyse`, `/texte`, `/voix`, `/qualite`, `/musique`, `/animation`, `/manga`, `/continue`, `/series`, `/medias`, `/projets`, `/renvoyer`, `/reset`, `/supprimer_session`, `/promo`.
 
 ## Variables d'environnement
 
@@ -52,6 +52,8 @@ Tu peux aussi lancer `/ia` manuellement. Configure `FREEMODEL_API_KEY` et un mod
 - `DEFAULT_QUALITY` : 720 recommandé.
 - `TTS_VOICE_MALE` : défaut `fr-FR-HenriNeural`.
 - `TTS_VOICE_FEMALE` : défaut `fr-FR-DeniseNeural`.
+- `DEFAULT_TTS_VOICE` : défaut `female`.
+- `DAILY_VIDEO_LIMIT` : défaut 2 vidéos par utilisateur et par jour.
 
 Ne mets jamais de token Telegram ni de clé Gemini dans GitHub. Configure-les uniquement dans les variables secrètes de KELVHOST. Si un token a déjà été partagé publiquement ou dans une conversation, révoque-le via BotFather et remplace-le.
 
@@ -70,7 +72,7 @@ python bot.py
 
 - Le serveur indiqué dispose de 2 Go RAM et 5 à 10 Go de disque. 720p, une seule création à la fois et des vidéos sources courtes sont recommandés.
 - 30 images est une limite logicielle, pas une garantie que toute séquence très lourde sera traitée rapidement.
-- L'analyse FreeModel envoie les images au modèle vision choisi via l'API compatible OpenAI. Le modèle doit accepter les entrées image ; la disponibilité, les limites et les quotas dépendent du catalogue et du compte FreeModel. Gemini reste nécessaire pour les fonctions qui n'ont pas encore été migrées, notamment certaines fonctions avancées de génération d'illustrations.
+- L'analyse FreeModel envoie les images au modèle vision choisi via l'API compatible OpenAI. Si `FREEMODEL_VISION_MODEL` est défini, le bot utilise directement cet identifiant sans exiger l'accès `models:read`; sinon, il découvre un modèle vision dans le catalogue. Gemini reste nécessaire pour les fonctions de génération d'illustrations des récapitulatifs de séries.
 - La disponibilité des voix en ligne dépend de l'accès réseau. Les moteurs de secours peuvent produire une voix de qualité différente.
 - Cette version doit encore être testée sur le serveur d'hébergement. Il faut encore vérifier les filtres FFmpeg/libass, les dépendances, les permissions de stockage et la génération vocale sur cet hébergement.
 - La publication directe sur Facebook, YouTube, TikTok et Instagram n'est pas activée. Elle exige des API, autorisations et connexions de comptes distinctes.
