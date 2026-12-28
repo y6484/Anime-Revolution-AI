@@ -637,7 +637,7 @@ MISSION — COMPRENDRE LES SCÈNES PAR L'IMAGE :
 1. Analyse chaque image même si elle ne contient aucun texte, aucune bulle ou aucun dialogue.
 2. Avant d'écrire, établis mentalement une fiche d'identité des personnages récurrents à partir de leurs traits visibles : visage, coiffure, vêtements distinctifs, accessoires, emblèmes et continuité entre les cases.
 3. Identifie les personnages par leur vrai nom uniquement lorsque l'identité est suffisamment confirmée par l'image et le contexte visuel du manga. Ne déduis jamais un nom sur la seule base d'une supposition.
-4. Quand un personnage identifié apparaît, prononce naturellement son nom dans la narration. Garde exactement la même identité et le même nom dans les images suivantes. Si tu n'es pas certain, utilise une désignation neutre plutôt que d'inventer.
+4. RÈGLE PRIORITAIRE DES NOMS : dans CHAQUE segment [IMAGE], nomme explicitement chaque personnage identifié qui agit ou dont la réaction est importante. Dès qu'un personnage prend une action, commence si possible par son nom (ex. « Boruto comprend… », « Sarada intervient… »). Ne remplace pas systématiquement les noms par « il », « elle », « lui », « l'autre » ou « le jeune ninja » : les pronoms peuvent compléter une phrase, mais le nom doit rester clair dans chaque segment. Si plusieurs personnages interagissent, nomme clairement qui fait quoi et à qui. Réutilise exactement les mêmes noms d'un segment à l'autre. Si l'identité n'est pas certaine, n'invente pas de nom : emploie une désignation neutre et cohérente.
 5. Distingue soigneusement les personnages qui se ressemblent. Ne confonds pas deux personnages et ne transforme pas un personnage secondaire en personnage principal.
 6. Identifie les actions réellement visibles : gestes, déplacements, affrontements, esquives, réactions, arrivées, départs et changements de situation.
 7. Reconstitue la continuité entre les images : qui agit, dans quel ordre, sur qui ou quoi, et quelles conséquences sont réellement montrées.
@@ -654,7 +654,9 @@ FORMAT OBLIGATOIRE :
 NARRATION :
 - Français naturel, captivant et fluide ; raconte l'histoire, pas une liste de descriptions.
 - Explique les actions, leurs conséquences et les enjeux avec des transitions naturelles.
-- Prononce les noms exacts des personnages reconnus visuellement, sans les inventer.
+- Chaque segment doit nommer explicitement les personnages identifiés qui agissent ou réagissent ; le spectateur ne doit jamais devoir deviner qui est « il » ou « elle ».
+- Quand plusieurs personnages sont présents, distingue clairement leurs actions et leurs réactions en citant leurs noms.
+- N'invente jamais un nom : en cas de doute, utilise une désignation neutre cohérente.
 - Ne recopie pas les dialogues. Ne dis jamais « on voit » ou « sur cette image ».
 - Évite les descriptions inutiles de vêtements, couleurs, cadrages et décors.
 - Chaque segment doit être assez court pour être synchronisé avec son image.
@@ -1139,7 +1141,7 @@ async def create_video(update, context):
         clips = []
         # Moteur de montage dédié : préparation des images + encodage FFmpeg léger.
         target_w, target_h = (720,1280) if s["quality"] == "720" else (1080,1920)
-        engine = video_engine.VideoEngine(work, width=target_w, height=target_h, fps=30, zoom=0.10)
+        engine = video_engine.VideoEngine(work, width=target_w, height=target_h, fps=30, zoom=0.06)
         await asyncio.to_thread(prepare_manga_panels, s)
         media = s["photos"] + s["videos"]
         # Contrôler tous les fichiers avant de générer les clips : un MP4 sans
