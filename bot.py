@@ -47,6 +47,8 @@ DATA.mkdir(parents=True, exist_ok=True)
 SESSIONS = {}
 ACTIVE_JOBS = set()
 PHOTO_ANALYSIS_TASKS = {}
+# Providers already known to be unavailable during this process (quota/403).
+TTS_UNAVAILABLE = set()
 AUTO_ANALYSIS_DELAY = float(os.getenv("AUTO_ANALYSIS_DELAY", "5"))
 
 KEYBOARD = ReplyKeyboardMarkup([
@@ -829,7 +831,7 @@ async def make_voice(text, output, voice):
     failures = []
 
     # 1) Gemini TTS. Do not retry quota errors: switch immediately to a fallback.
-    if GEMINI_KEY:
+    if GEMINI_KEY and "gemini" not in TTS_UNAVAILABLE:
         payload = {
             "contents": [{"parts": [{"text": narration}]}],
             "generationConfig": {
@@ -869,6 +871,9 @@ async def make_voice(text, output, voice):
             return
         except Exception as exc:
             failures.append("Gemini: " + str(exc)[:220])
+            if "429" in str(exc) or "quota" in str(exc).lower():
+                TTS_UNAVAILABLE.add("gemini")
+                print("[TTS] Quota Gemini épuisé : moteur désactivé pour le reste de cette exécution.", flush=True)
             print(f"[TTS] Gemini indisponible, passage au secours: {str(exc)[:220]}", flush=True)
 
     async def convert_mp3(mp3_path, label):
@@ -887,6 +892,8 @@ async def make_voice(text, output, voice):
     # 2) Edge TTS: natural French voices, independent from the Gemini quota.
     edge_path = output.with_name(output.stem + ".edge.mp3")
     try:
+        if "edge" in TTS_UNAVAILABLE:
+            raise RuntimeError("Edge TTS déjà indisponible pour cette exécution.")
         import edge_tts
         # Use the explicit male/female setting, not a global override that
         # could force the female voice even when the session is set to male.
@@ -896,6 +903,9 @@ async def make_voice(text, output, voice):
         return
     except Exception as exc:
         failures.append("Edge TTS: " + str(exc)[:180])
+        if "403" in str(exc) or "WSServerHandshakeError" in type(exc).__name__:
+            TTS_UNAVAILABLE.add("edge")
+            print("[TTS] Edge TTS 403 : moteur désactivé pour le reste de cette exécution.", flush=True)
         print(f"[TTS] Edge TTS indisponible: {str(exc)[:180]}", flush=True)
     finally:
         edge_path.unlink(missing_ok=True)
@@ -1062,6 +1072,8 @@ async def create_video(update, context):
         word_events, subtitle_offset = [], 0.0
         use_word_boundaries = True
         for segment_index, segment_text in enumerate(narration_segments):
+            if segment_index % 3 == 0 or segment_index == len(narration_segments) - 1:
+                await status.edit_text(f"🎙️ Génération de la narration : {segment_index+1}/{len(narration_segments)} segments…")
             raw_voice = work / f"voice_raw_{segment_index:03d}.wav"
             clean_voice = work / f"voice_{segment_index:03d}.wav"
             boundaries = []
@@ -1070,6 +1082,8 @@ async def create_video(update, context):
                     boundaries = await make_voice_with_word_boundaries(segment_text, raw_voice, s["voice"])
                 except Exception as boundary_error:
                     use_word_boundaries = False
+                    if "403" in str(boundary_error) or "WSServerHandshakeError" in type(boundary_error).__name__:
+                        TTS_UNAVAILABLE.add("edge")
                     print(f"[TTS_BOUNDARIES] Repères Edge TTS indisponibles, retour au moteur vocal existant : {type(boundary_error).__name__}: {boundary_error}", flush=True)
                     await make_voice(segment_text, raw_voice, s["voice"])
             else:
@@ -1118,6 +1132,7 @@ async def create_video(update, context):
             clips.append(clip)
             await status.edit_text(f"🎞️ Montage : {i+1}/{len(media)} éléments traités…")
         stage = "assemblage des séquences"
+        await status.edit_text("🎞️ Narration prête. Assemblage des séquences vidéo…")
         concat = work / "list.txt"
         concat.write_text("".join(f"file '{p.as_posix()}'\n" for p in clips))
         joined = work / "joined.mp4"
@@ -1129,6 +1144,7 @@ async def create_video(update, context):
             reason = " — processus tué (SIGKILL), possible limite mémoire/ressources de l'hébergeur" if code == -9 else ""
             raise RuntimeError(f"FFmpeg assemblage — code {code}{reason}: " + (detail or "aucun détail FFmpeg"))
         stage = "préparation des sous-titres et de la vidéo finale"
+        await status.edit_text("🎬 Séquences assemblées. Préparation des sous-titres et de la musique…")
         output = work / "anime_revolution_v5.mp4"
         subtitle_file = work / "captions.ass"
         if use_word_boundaries and word_events:
@@ -1180,6 +1196,7 @@ async def create_video(update, context):
         args += ["-filter_complex",audio_mix,"-map","0:v","-map","[a]"]
         # Les clips couvrent déjà la durée de la narration : éviter tpad, inutile et coûteux en ressources.
         args += ["-vf", subtitle_filter, "-t", f"{voice_seconds:.3f}", "-r", "30", "-shortest", "-c:v", "libx264", "-threads", "1", "-preset", "ultrafast", "-x264-params", "threads=1:lookahead-threads=0:sync-lookahead=0:bframes=0:ref=1:rc-lookahead=0", "-crf", "30", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "96k", "-movflags", "+faststart", str(output)]
+        await status.edit_text("🎥 Export MP4 final en cours… Cette étape peut prendre du temps sur le serveur.")
         p = await asyncio.create_subprocess_exec(*args,stdout=asyncio.subprocess.DEVNULL,stderr=asyncio.subprocess.PIPE)
         _, err = await p.communicate()
         if p.returncode:
@@ -1498,27 +1515,3 @@ def main():
     app = (
         Application.builder().token(TOKEN)
         .request(telegram_request).get_updates_request(polling_request)
-        .post_init(post_init).build()
-    )
-    app.add_handler(CommandHandler("start", start))
-    app.add_handler(CommandHandler("aide", help_cmd))
-    app.add_handler(CommandHandler("video", video_command))
-    app.add_handler(CommandHandler("renvoyer", resend_last_video))
-    app.add_handler(CommandHandler("reset", reset))
-    app.add_handler(CommandHandler("supprimer_session", delete_session))
-    app.add_handler(CommandHandler("promo", promo_menu))
-    app.add_handler(MessageHandler(filters.PHOTO, receive_photo))
-    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, receive_text))
-    print("Anime Révolution AI — mode simple images vers vidéo démarré.")
-    # Python 3.14 no longer creates a default event loop implicitly.
-    # python-telegram-bot 21.10 expects one when run_polling() starts.
-    loop = asyncio.new_event_loop()
-    asyncio.set_event_loop(loop)
-    try:
-        app.run_polling(drop_pending_updates=True)
-    finally:
-        if not loop.is_closed():
-            loop.close()
-
-if __name__ == "__main__":
-    main()
