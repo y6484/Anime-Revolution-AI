@@ -41,6 +41,12 @@ class MediaEngineTests(unittest.TestCase):
         command = engine.image_command(source, 0, 1.0, self.work / "clip.mp4")
         joined = " ".join(command)
         self.assertIn("360x640", joined)
+        self.assertTrue(command[command.index("-vf") + 1].startswith("zoompan="))
+        video_filter = command[command.index("-vf") + 1]
+        self.assertIn("z='1+0.0400*on/", video_filter)
+        self.assertIn("x='iw/2-(iw/zoom/2)'", video_filter)
+        self.assertIn("y='ih/2-(ih/zoom/2)'", video_filter)
+        self.assertNotIn("random", video_filter.lower())
         self.assertIn("threads=1", joined)
         self.assertIn("-frames:v", command)
 
@@ -109,6 +115,7 @@ class BotWiringTests(unittest.TestCase):
     def test_daily_limit_and_female_default_are_configured(self):
         source = (Path(__file__).resolve().parents[1] / "bot.py").read_text(encoding="utf-8")
         self.assertIn('DAILY_VIDEO_LIMIT = max(1, int(os.getenv("DAILY_VIDEO_LIMIT", "2")))', source)
+        self.assertIn("fps=30, zoom=0.025", source)
         self.assertIn('"voice": os.getenv("DEFAULT_TTS_VOICE", "female").lower()', source)
         self.assertIn("record_video_creation(uid)", source)
         self.assertIn("audio_engine.build_audio_filter(voice_seconds, sidechain=True)", source)

@@ -121,12 +121,9 @@ class VideoEngine:
         source = self.prepare_image(source, index)
         frames = max(2, round(float(seconds) * self.fps))
         zoom_amount = max(0.0, min(self.zoom, 0.20))
-        # Slightly oversize the still first so zoompan has room to crop while
-        # keeping the delivered frame at the exact 9:16 output dimensions.
-        scaled_width = round(self.width * (1.0 + zoom_amount))
-        scaled_height = round(self.height * (1.0 + zoom_amount))
+        # The prepared still already has the exact output dimensions.
+        # Apply the requested zoom only once; pre-scaling here would double it.
         vf = (
-            f"scale={scaled_width}:{scaled_height}:flags=lanczos,"
             f"zoompan=z='1+{zoom_amount:.4f}*on/{max(1, frames - 1)}':"
             "x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':"
             f"d=1:s={self.width}x{self.height}:fps={self.fps},"

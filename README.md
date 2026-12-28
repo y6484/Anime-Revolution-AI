@@ -98,16 +98,13 @@ Utilise uniquement des images, vidéos et musiques que tu as le droit d'utiliser
 - Les illustrations sont originales et ne reproduisent pas les pages ni les designs officiels des mangas.
 
 
-## V5 — Fusion des améliorations de narration et de montage
-- La narration Gemini s'adapte au nombre d'images : environ 10 à 16 mots par image, avec un minimum pour conserver un récit cohérent.
-- Sous-titres karaoké dont le timing estimatif tient compte de la longueur de chaque mot.
-- Montage à 24 i/s et paramètres x264 à faible mémoire. Le moteur conserve l'assemblage concat sans réencodage intermédiaire ; les transitions xfade du prototype Node ne sont pas reprises car elles augmentent la consommation mémoire.
-- Durée maximale par défaut : 10 minutes, configurable via `MAX_VIDEO_SECONDS`. Cela ne garantit pas qu'un hébergement limité en RAM puisse encoder toute vidéo de cette durée ; KELVHOST doit encore effectuer un test réel.
-- Le projet reste Python : aucun changement de runtime ni de schéma Supabase.
-
-
-### Durée et narration V5
-La narration vise environ 20 à 30 mots par image (plafond de 900 mots pour 30 images), afin de produire un récit plus développé. La durée réelle dépend du débit de la voix, du nombre d'images et de la capacité de l'hébergeur. La limite technique par défaut reste 600 secondes.
+## V5 — Qualité du récit et du montage
+- Pour le parcours d'analyse des images, le modèle produit un segment par image, avec une cible de 18 à 28 mots par image. La génération par lots conserve l'ordre des images et le fil du récit.
+- Pour le parcours de récapitulatif multi-séries, la narration est générée séparément avec une cible de 140 à 180 mots par partie et un checkpoint de continuité.
+- Les sous-titres utilisent les repères de mots d'Edge TTS lorsqu'ils sont disponibles ; sinon, un minutage de secours est calculé à partir du texte.
+- Le montage final est en 720×1280 à 30 i/s par défaut. L'encodage x264 est limité en threads et les séquences sont assemblées sans réencodage intermédiaire afin de réduire la charge mémoire.
+- La durée maximale par défaut est de 10 minutes, configurable via `MAX_VIDEO_SECONDS`. Cette limite logicielle ne garantit pas qu'un hébergement limité en RAM puisse encoder une vidéo de cette durée ; un test réel sur le serveur reste nécessaire.
+- Le projet reste en Python et conserve le stockage Supabase existant.
 
 
 ## V5.1 — Studio Animation 3D
