@@ -409,7 +409,7 @@ async def receive_text(update, context):
         return
 
     # Natural-language entry point for the saved manga-series workflow.
-    if re.match(r"(?i)^(crée|cree|fais|faire|commence|démarre|demarre|continue|continuer|reprends|reprendre)\\b", text) or text.lower() in {"mon dernier manga", "dernier manga"}:
+    if re.match(r"(?i)^(crée|cree|fais|faire|commence|démarre|demarre|continue|continuer|reprends|reprendre)\b", text) or text.lower() in {"mon dernier manga", "dernier manga"}:
         await series_request(update, context, text)
         return
 
