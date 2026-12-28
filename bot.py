@@ -384,6 +384,35 @@ async def create_animation_video(update, context, prompt):
 
 async def receive_text(update, context):
     text = (update.message.text or "").strip()
+    if not text:
+        return
+
+    # Complete conversational steps opened by /texte, /animation or the trim menu.
+    if context.user_data.pop("awaiting_script", False):
+        if len(text) > MAX_SCRIPT:
+            context.user_data["awaiting_script"] = True
+            await reply(update, f"Texte trop long (maximum {MAX_SCRIPT} caractères). Envoie une version plus courte.")
+            return
+        s = session(update.effective_user.id)
+        s["script"] = text
+        persist_script(s)
+        context.user_data["custom_script"] = True
+        await reply(update, "✅ Narration enregistrée. Appuie sur 🎬 CRÉER LA VIDÉO.")
+        return
+
+    if context.user_data.pop("awaiting_animation_prompt", False):
+        await create_animation_video(update, context, text)
+        return
+
+    if context.user_data.pop("awaiting_trim", False):
+        await trim_video(update, context, text)
+        return
+
+    # Natural-language entry point for the saved manga-series workflow.
+    if re.match(r"(?i)^(crée|cree|fais|faire|commence|démarre|demarre|continue|continuer|reprends|reprendre)\\b", text) or text.lower() in {"mon dernier manga", "dernier manga"}:
+        await series_request(update, context, text)
+        return
+
     actions = {
         "🎬 CRÉER LA VIDÉO": video_command,
         "♻️ NOUVEAU RÉCAP": reset,
@@ -404,8 +433,8 @@ async def receive_text(update, context):
             await update.effective_message.reply_text("🎬 Menu principal.", reply_markup=KEYBOARD)
         else:
             await select_edit_action(update, context)
-    elif text:
-        await reply(update, "📸 Envoie d'abord les images dans l'ordre, puis appuie sur 🎬 CRÉER LA VIDÉO.")
+    else:
+        await reply(update, "📸 Envoie les pages dans l'ordre, puis appuie sur 🎬 CRÉER LA VIDÉO. Pour une série, écris : Crée un récap de Black Clover.")
 
 async def download_media(update, context, file_id, name, kind):
     s = session(update.effective_user.id)
@@ -1560,7 +1589,21 @@ def main():
     app.add_handler(CommandHandler("reset", reset))
     app.add_handler(CommandHandler("supprimer_session", delete_session))
     app.add_handler(CommandHandler("promo", promo_menu))
+    app.add_handler(CommandHandler("manga", manga_command))
+    app.add_handler(CommandHandler("continue", continue_command))
+    app.add_handler(CommandHandler("series", series_list_command))
+    app.add_handler(CommandHandler("animation", animation_command))
+    app.add_handler(CommandHandler("analyse", ai_script))
+    app.add_handler(CommandHandler("texte", set_script))
+    app.add_handler(CommandHandler("voix", voice_menu))
+    app.add_handler(CommandHandler("qualite", quality_menu))
+    app.add_handler(CommandHandler("musique", music_menu))
+    app.add_handler(CommandHandler("medias", media_count))
+    app.add_handler(CommandHandler("projets", projects))
+    app.add_handler(CallbackQueryHandler(on_video_choice, pattern="^(make_video|edit_story)$"))
     app.add_handler(MessageHandler(filters.PHOTO, receive_photo))
+    app.add_handler(MessageHandler(filters.VIDEO, receive_video))
+    app.add_handler(MessageHandler(filters.AUDIO | filters.VOICE, receive_audio))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, receive_text))
     print("Anime Révolution AI — mode simple images vers vidéo démarré.")
     # Python 3.14 no longer creates a default event loop implicitly.
