@@ -9,6 +9,7 @@ from pathlib import Path
 from PIL import Image
 
 import music_engine
+import audio_engine
 from video_engine import VideoEngine
 
 
@@ -55,6 +56,22 @@ class MediaEngineTests(unittest.TestCase):
         self.assertTrue(output.is_file())
         self.assertGreater(output.stat().st_size, 1000)
 
+    def test_voice_and_music_audio_graphs_render(self):
+        for output_name, sidechain in (("mixed_sidechain.wav", True), ("mixed_fallback.wav", False)):
+            output = self.work / output_name
+            graph = audio_engine.build_audio_filter(1.5, sidechain=sidechain)
+            command = [
+                FFMPEG, "-y", "-hide_banner", "-loglevel", "error",
+                "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=24000:duration=1.5",
+                "-f", "lavfi", "-i", "sine=frequency=220:sample_rate=22050:duration=1.5",
+                "-filter_complex", graph, "-map", "[a]", "-t", "1.5",
+                "-c:a", "pcm_s16le", str(output),
+            ]
+            result = subprocess.run(command, capture_output=True, timeout=30)
+            self.assertEqual(result.returncode, 0, result.stderr.decode(errors="replace")[-2000:])
+            self.assertTrue(output.is_file())
+            self.assertGreater(output.stat().st_size, 1000)
+
     def test_ffmpeg_renders_a_short_vertical_clip(self):
         source = self.work / "page.png"
         output = self.work / "clip.mp4"
@@ -93,6 +110,9 @@ class BotWiringTests(unittest.TestCase):
         self.assertIn('DAILY_VIDEO_LIMIT = max(1, int(os.getenv("DAILY_VIDEO_LIMIT", "2")))', source)
         self.assertIn('"voice": os.getenv("DEFAULT_TTS_VOICE", "female").lower()', source)
         self.assertIn("record_video_creation(uid)", source)
+        self.assertIn("audio_engine.build_audio_filter(voice_seconds, sidechain=True)", source)
+        self.assertIn("PHOTO_ANALYSIS_TASKS[uid] = context.application.create_task(", source)
+        self.assertIn('"analysis_version": 0', source)
 
 
 

@@ -25,6 +25,7 @@ import video_engine
 import freemodel_client
 import animation_engine
 import music_engine
+import audio_engine
 import promo_engine
 
 TOKEN = os.getenv("TELEGRAM_BOT_TOKEN")
@@ -105,6 +106,7 @@ def session(uid):
             "panels_ready": False, "videos": videos,
             "music": music_file if music_file.is_file() else None,
             "script": script_file.read_text(encoding="utf-8") if script_file.is_file() else "",
+            "analysis_version": 0,
             "voice": os.getenv("DEFAULT_TTS_VOICE", "female").lower(), "quality": DEFAULT_QUALITY,
             "edit": {"brightness": 0, "contrast": 1, "saturation": 1}
         }
@@ -431,6 +433,10 @@ async def receive_text(update, context):
         await create_animation_video(update, context, text)
         return
 
+    if context.user_data.get("awaiting_music", False):
+        await reply(update, "🎵 Envoie un fichier audio MP3, M4A, WAV ou OGG pour l’ajouter à la vidéo.")
+        return
+
     if context.user_data.pop("awaiting_trim", False):
         await trim_video(update, context, text)
         return
@@ -474,6 +480,10 @@ async def download_media(update, context, file_id, name, kind):
         s.setdefault("source_photos", []).append(path)
         s["photos"] = list(s["source_photos"])
         s["panels_ready"] = False
+        s["analysis_version"] = s.get("analysis_version", 0) + 1
+        s["script"] = ""  # Une nouvelle page invalide l’ancienne narration.
+        persist_script(s)
+        context.user_data.pop("custom_script", None)
     elif kind == "video":
         s["videos"].append(path)
     else:
@@ -492,13 +502,28 @@ async def receive_photo(update, context):
         f"📸 Image reçue ({len(s['photos'])}/{MAX_PHOTOS}). "
         "Continue à envoyer les pages dans l'ordre. Quand tu as terminé, appuie sur 🎬 CRÉER LA VIDÉO."
     )
+    uid = update.effective_user.id
+    previous = PHOTO_ANALYSIS_TASKS.get(uid)
+    if previous and not previous.done():
+        previous.cancel()
+    PHOTO_ANALYSIS_TASKS[uid] = context.application.create_task(
+        auto_analyse_after_upload(update, context), name=f"auto-analysis-{uid}"
+    )
 
 async def auto_analyse_after_upload(update, context):
+    uid = update.effective_user.id
+    current = asyncio.current_task()
     try:
         await asyncio.sleep(AUTO_ANALYSIS_DELAY)
+        if PHOTO_ANALYSIS_TASKS.get(uid) is not current:
+            return
+        PHOTO_ANALYSIS_TASKS.pop(uid, None)
         await ai_script(update, context, automatic=True)
     except asyncio.CancelledError:
         return
+    finally:
+        if PHOTO_ANALYSIS_TASKS.get(uid) is current:
+            PHOTO_ANALYSIS_TASKS.pop(uid, None)
 
 async def receive_video(update, context):
     v = update.message.video or update.message.document
@@ -522,6 +547,7 @@ async def receive_audio(update, context):
         await reply(update, "Audio trop volumineux : maximum 15 Mo.")
         return
     await download_media(update, context, a.file_id, "background_audio", "audio")
+    context.user_data["awaiting_music"] = False
 
 async def media_count(update, context):
     s = session(update.effective_user.id)
@@ -542,13 +568,19 @@ async def quality_menu(update, context):
     await reply(update, f"⚙️ Qualité choisie : {s['quality']}p. Sur un serveur 2 Go, 720p est recommandé.")
 
 async def ai_script(update, context, automatic=False, create_after=False):
-    s = session(update.effective_user.id)
+    uid = update.effective_user.id
+    if not automatic:
+        pending = PHOTO_ANALYSIS_TASKS.pop(uid, None)
+        if pending and not pending.done():
+            pending.cancel()
+    s = session(uid)
     try:
         await asyncio.to_thread(prepare_manga_panels, s)
     except Exception as panel_error:
         await reply(update, "❌ Découpage des cases impossible : " + str(panel_error)[:350])
         return
-    images = s["photos"]
+    images = list(s["photos"])
+    analysis_version = s.get("analysis_version", 0)
     if not images:
         await reply(update, "Envoie d'abord des photos.")
         return
@@ -563,12 +595,26 @@ async def ai_script(update, context, automatic=False, create_after=False):
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent?key={GEMINI_KEY}" if GEMINI_KEY else None
 
     def ask(payload):
+        if not url:
+            raise RuntimeError("Gemini indisponible : GEMINI_API_KEY n'est pas configurée.")
         req = urllib.request.Request(
             url, data=json.dumps(payload).encode("utf-8"),
             headers={"Content-Type": "application/json"}
         )
         with urllib.request.urlopen(req, timeout=120) as response:
             return json.loads(response.read())
+
+    def build_gemini_payload(group, prompt, first_number):
+        # Ne charger les originaux que si FreeModel échoue réellement.
+        parts = [{"text": prompt}]
+        for image_number, path in enumerate(group, first_number):
+            raw = path.read_bytes()
+            parts.append({"text": f"Image {image_number}, dans l'ordre de lecture :"})
+            parts.append({"inline_data": {
+                "mime_type": "image/jpeg",
+                "data": base64.b64encode(raw).decode("ascii")
+            }})
+        return {"contents": [{"parts": parts}]}
 
     try:
         for batch_start in range(0, len(images), batch_size):
@@ -612,20 +658,6 @@ NARRATION :
 - Écris entre {min_words} et {max_words} mots pour ce lot.
 - Retourne uniquement les segments, sans titre, analyse interne ni commentaire."""
 
-            # Préparer aussi la requête Gemini même lorsque FreeModel est principal :
-            # elle sert de secours automatique si FreeModel échoue.
-            parts = [{"text": prompt}]
-            for image_number, path in enumerate(group, first_number):
-                raw = await asyncio.to_thread(path.read_bytes)
-                parts.append({"text": f"Image {image_number}, dans l'ordre de lecture :"})
-                parts.append({
-                    "inline_data": {
-                        "mime_type": "image/jpeg",
-                        "data": base64.b64encode(raw).decode("ascii")
-                    }
-                })
-            payload = {"contents": [{"parts": parts}]}
-
             result = None
             used_provider = "gemini" if not FREEMODEL_KEY else "freemodel"
             if FREEMODEL_KEY:
@@ -652,9 +684,11 @@ NARRATION :
                         f"⚠️ FreeModel ne répond pas pour les cases {first_number}–{last_number}. "
                         "Gemini prend automatiquement le relais…"
                     )
+                    payload = await asyncio.to_thread(build_gemini_payload, group, prompt, first_number)
                     result = await asyncio.to_thread(ask, payload)
                     used_provider = "gemini"
             else:
+                payload = await asyncio.to_thread(build_gemini_payload, group, prompt, first_number)
                 result = await asyncio.to_thread(ask, payload)
 
             if result is None:
@@ -679,6 +713,9 @@ NARRATION :
                 f"🤖 Analyse visuelle terminée : {last_number}/{len(images)} cases."
             )
 
+        if s.get("analysis_version", 0) != analysis_version:
+            await status.edit_text("⚠️ De nouvelles images sont arrivées pendant l’analyse. Le résultat précédent est ignoré ; l’analyse sera relancée après le dernier envoi.")
+            return
         s["script"] = "\n\n".join(batch_scripts).strip()[:MAX_SCRIPT]
         persist_script(s)
         if create_after:
@@ -831,6 +868,9 @@ async def make_voice_with_word_boundaries(text, output, voice):
 
 async def video_command(update, context):
     """Narrate uploaded manga pages, then render them with cinematic motion."""
+    pending = PHOTO_ANALYSIS_TASKS.pop(update.effective_user.id, None)
+    if pending and not pending.done():
+        pending.cancel()
     if daily_video_count(update.effective_user.id) >= DAILY_VIDEO_LIMIT:
         await reply(update, f"⏳ Limite quotidienne atteinte : {DAILY_VIDEO_LIMIT} vidéos par jour. Reviens demain.")
         return
@@ -1247,17 +1287,7 @@ async def create_video(update, context):
         )
         # La musique est calée sur la durée de la narration et automatiquement
         # atténuée dès que la voix parle (sidechain), puis remontée dans les pauses.
-        audio_mix = (
-            # La voix est séparée en deux sorties : sidechaincompress consomme
-            # sa propre copie comme signal de détection, tandis que l'autre
-            # copie reste disponible pour le mixage final.
-            f"[1:a]asplit=2[voice_sc][voice_mix];"
-            f"[2:a]volume=0.34,apad,atrim=0:{voice_seconds:.3f},"
-            f"asetpts=PTS-STARTPTS[bg];"
-            f"[bg][voice_sc]sidechaincompress=threshold=0.035:ratio=8:"
-            f"attack=18:release=380[ducked];"
-            f"[voice_mix][ducked]amix=inputs=2:duration=first:dropout_transition=2[a]"
-        )
+        audio_mix = audio_engine.build_audio_filter(voice_seconds, sidechain=True)
         args = ["ffmpeg","-y","-threads","1","-filter_threads","1","-filter_complex_threads","1","-i",str(joined),"-i",str(voice),"-i",str(music_path)]
         args += ["-filter_complex",audio_mix,"-map","0:v","-map","[a]"]
         # Les clips couvrent déjà la durée de la narration : éviter tpad, inutile et coûteux en ressources.
@@ -1267,23 +1297,14 @@ async def create_video(update, context):
         _, err = await p.communicate()
         if p.returncode:
             details = err.decode(errors="ignore")
-            # Certains builds FFmpeg mutualisés ne compilent pas sidechaincompress.
-            # Dans ce seul cas, refaire l'export avec un mixage simple : la musique
-            # reste présente à bas volume et la narration n'est jamais perdue.
-            filter_unavailable = (
-                "sidechaincompress" in details.lower()
-                and any(marker in details.lower() for marker in (
-                    "no such filter", "unknown filter", "not found", "error initializing filter"
-                ))
-            )
-            if filter_unavailable:
-                print("[FFMPEG_FINAL] sidechaincompress indisponible; nouvel essai avec mixage audio simple.", flush=True)
-                fallback_mix = (
-                    f"[1:a]aformat=sample_rates=24000:channel_layouts=stereo[voice];"
-                    f"[2:a]volume=0.18,apad,atrim=0:{voice_seconds:.3f},"
-                    f"asetpts=PTS-STARTPTS,aformat=sample_rates=24000:channel_layouts=stereo[bg];"
-                    "[voice][bg]amix=inputs=2:duration=first:dropout_transition=2:weights='1 0.25'[a]"
-                )
+            lowered = details.lower()
+            audio_graph_failed = any(marker in lowered for marker in (
+                "sidechaincompress", "stream specifier", "matches no streams",
+                "error initializing filter", "cannot find a matching stream"
+            ))
+            if audio_graph_failed:
+                print("[FFMPEG_FINAL] Échec du mixage avec sidechain ; nouvel essai avec mixage simple.", flush=True)
+                fallback_mix = audio_engine.build_audio_filter(voice_seconds, sidechain=False)
                 fallback_args = list(args)
                 fallback_args[fallback_args.index(audio_mix)] = fallback_mix
                 retry = await asyncio.create_subprocess_exec(
@@ -1291,17 +1312,15 @@ async def create_video(update, context):
                     stderr=asyncio.subprocess.PIPE
                 )
                 _, retry_err = await retry.communicate()
-                if retry.returncode == 0:
-                    print("[FFMPEG_FINAL] Export de secours réussi avec voix + musique.", flush=True)
-                else:
+                if retry.returncode:
                     details = retry_err.decode(errors="ignore")
                     print("[FFMPEG_FINAL_ERROR] " + details[-6000:], flush=True)
                     raise RuntimeError(
                         f"FFmpeg final + mixage de secours (code {retry.returncode}) : "
                         + (details[-2200:].strip() or "aucun détail FFmpeg")
                     )
+                print("[FFMPEG_FINAL] Export de secours réussi avec voix + musique.", flush=True)
             else:
-                # Garder le journal complet dans les logs serveur pour identifier précisément l'erreur.
                 print("[FFMPEG_FINAL_ERROR] " + details[-6000:], flush=True)
                 excerpt = details[:900] + ("\\n...\\n" if len(details) > 1500 else "") + details[-1200:]
                 reason = " — processus tué (SIGKILL), possible limite mémoire/ressources de l'hébergeur" if p.returncode == -9 else ""
@@ -1583,8 +1602,7 @@ async def version(update, context):
 
 async def post_init(app):
     db_init()
-    # Le moteur de séries reste initialisé pour préserver les données existantes,
-    # mais ses commandes ne sont plus exposées dans le bot simplifié.
+    # Initialiser les tables de progression des séries et les limites quotidiennes.
     series_engine.init(DB)
     commands = [
         ("start", "Démarrer le bot"),
@@ -1654,7 +1672,7 @@ def main():
     app.add_handler(MessageHandler(filters.VIDEO, receive_video))
     app.add_handler(MessageHandler(filters.AUDIO | filters.VOICE, receive_audio))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, receive_text))
-    print("Anime Révolution AI — mode simple images vers vidéo démarré.")
+    print("Anime Révolution AI — analyse FreeModel/Gemini, narration et montage démarrés.")
     # Python 3.14 no longer creates a default event loop implicitly.
     # python-telegram-bot 21.10 expects one when run_polling() starts.
     loop = asyncio.new_event_loop()
