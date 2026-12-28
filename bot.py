@@ -49,6 +49,7 @@ DATA.mkdir(parents=True, exist_ok=True)
 (DB := DATA / "projects.sqlite3").touch(exist_ok=True)
 SESSIONS = {}
 ACTIVE_JOBS = set()
+ANALYSIS_JOBS = set()
 PHOTO_ANALYSIS_TASKS = {}
 # Providers already known to be unavailable during this process (quota/403).
 TTS_UNAVAILABLE = set()
@@ -588,6 +589,10 @@ async def ai_script(update, context, automatic=False, create_after=False):
         await reply(update, "Configure FREEMODEL_API_KEY (recommandé) ou GEMINI_API_KEY dans les variables secrètes de l'hébergeur.")
         return
 
+    if uid in ANALYSIS_JOBS:
+        await reply(update, "⏳ Une analyse est déjà en cours pour tes images. Attends son résultat.")
+        return
+    ANALYSIS_JOBS.add(uid)
     status = await update.effective_message.reply_text("🤖 Analyse visuelle des cases en cours…")
     batch_size = 10
     batch_scripts = []
@@ -741,6 +746,8 @@ NARRATION :
         await status.edit_text(f"Erreur IA (HTTP {e.code}) : {str(detail)[:500]}")
     except Exception as e:
         await status.edit_text(f"Erreur IA : {type(e).__name__} — {str(e)[:400]}")
+    finally:
+        ANALYSIS_JOBS.discard(uid)
 
 def make_ass(script, total_seconds, output):
     """Sous-titres karaoke lisibles, bas d'écran, avec surbrillance mot par mot."""

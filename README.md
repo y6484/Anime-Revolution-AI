@@ -27,7 +27,6 @@ Tu peux aussi lancer `/ia` manuellement. Configure `FREEMODEL_API_KEY` et un mod
 - Montage photo avec mouvement léger, transitions par assemblage et export vertical 720p par défaut, 30 images/seconde et assemblage sans transitions xfade pour limiter la RAM.
 - Export 1080p sélectionnable, mais déconseillé sur un serveur de 2 Go.
 - Studio de modification vidéo : luminosité, contraste, saturation, ralenti, accélération, rotation, format vertical, suppression du son et découpage.
-- Création d'un chapitre manga PDF : jusqu'à 30 images, couverture, une image par page, numérotation.
 - Historique des exports avec SQLite.
 - Une seule tâche lourde à la fois par utilisateur.
 - Données conservées dans `DATA_DIR`.
