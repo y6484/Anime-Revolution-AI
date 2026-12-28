@@ -1012,6 +1012,7 @@ async def create_video(update, context):
         await reply(update, "Il manque la narration. Utilise /texte ou 🤖 ANALYSE IA.")
         return
     ACTIVE_JOBS.add(uid)
+    TTS_UNAVAILABLE.clear()  # Réévaluer les moteurs au début de chaque nouvelle vidéo.
     status = None
     work = None
     stage = "initialisation"
@@ -1192,7 +1193,7 @@ async def create_video(update, context):
             f"attack=18:release=380[ducked];"
             f"[voice][ducked]amix=inputs=2:duration=first:dropout_transition=2[a]"
         )
-        args = ["ffmpeg","-y","-threads","1","-filter_threads","1","-i",str(joined),"-i",str(voice),"-i",str(music_path)]
+        args = ["ffmpeg","-y","-threads","1","-filter_threads","1","-filter_complex_threads","1","-i",str(joined),"-i",str(voice),"-i",str(music_path)]
         args += ["-filter_complex",audio_mix,"-map","0:v","-map","[a]"]
         # Les clips couvrent déjà la durée de la narration : éviter tpad, inutile et coûteux en ressources.
         args += ["-vf", subtitle_filter, "-t", f"{voice_seconds:.3f}", "-r", "30", "-shortest", "-c:v", "libx264", "-threads", "1", "-preset", "ultrafast", "-x264-params", "threads=1:lookahead-threads=0:sync-lookahead=0:bframes=0:ref=1:rc-lookahead=0", "-crf", "30", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "96k", "-movflags", "+faststart", str(output)]
@@ -1498,20 +1499,3 @@ async def post_init(app):
 
 def main():
     if not TOKEN:
-        raise SystemExit("TELEGRAM_BOT_TOKEN manquant dans les variables d'environnement.")
-    for binary in ("ffmpeg","ffprobe"):
-        if shutil.which(binary) is None:
-            raise SystemExit(f"{binary} introuvable : installe FFmpeg sur l'hébergement.")
-    # Les délais par défaut de Telegram sont trop courts pour téléverser une vidéo.
-    # On garde un délai normal pour le polling et un délai long pour les médias.
-    telegram_request = HTTPXRequest(
-        connection_pool_size=8, connect_timeout=30, read_timeout=180,
-        write_timeout=1800, media_write_timeout=1800, pool_timeout=60
-    )
-    polling_request = HTTPXRequest(
-        connection_pool_size=2, connect_timeout=30, read_timeout=60,
-        write_timeout=30, pool_timeout=30
-    )
-    app = (
-        Application.builder().token(TOKEN)
-        .request(telegram_request).get_updates_request(polling_request)
