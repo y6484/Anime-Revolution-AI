@@ -1202,10 +1202,45 @@ async def create_video(update, context):
         _, err = await p.communicate()
         if p.returncode:
             details = err.decode(errors="ignore")
-            # Conserver aussi le début du journal : FFmpeg place souvent la vraie erreur avant la progression.
-            excerpt = details[:900] + ("\n...\n" if len(details) > 1500 else "") + details[-1200:]
-            reason = " — processus tué (SIGKILL), possible limite mémoire/ressources de l'hébergeur" if p.returncode == -9 else ""
-            raise RuntimeError(f"FFmpeg final (code {p.returncode}){reason} : " + (excerpt[-1500:] or "aucun détail FFmpeg"))
+            # Certains builds FFmpeg mutualisés ne compilent pas sidechaincompress.
+            # Dans ce seul cas, refaire l'export avec un mixage simple : la musique
+            # reste présente à bas volume et la narration n'est jamais perdue.
+            filter_unavailable = (
+                "sidechaincompress" in details.lower()
+                and any(marker in details.lower() for marker in (
+                    "no such filter", "unknown filter", "not found", "error initializing filter"
+                ))
+            )
+            if filter_unavailable:
+                print("[FFMPEG_FINAL] sidechaincompress indisponible; nouvel essai avec mixage audio simple.", flush=True)
+                fallback_mix = (
+                    f"[1:a]aformat=sample_rates=24000:channel_layouts=stereo[voice];"
+                    f"[2:a]volume=0.18,apad,atrim=0:{voice_seconds:.3f},"
+                    f"asetpts=PTS-STARTPTS,aformat=sample_rates=24000:channel_layouts=stereo[bg];"
+                    "[voice][bg]amix=inputs=2:duration=first:dropout_transition=2:weights='1 0.25'[a]"
+                )
+                fallback_args = list(args)
+                fallback_args[fallback_args.index(audio_mix)] = fallback_mix
+                retry = await asyncio.create_subprocess_exec(
+                    *fallback_args, stdout=asyncio.subprocess.DEVNULL,
+                    stderr=asyncio.subprocess.PIPE
+                )
+                _, retry_err = await retry.communicate()
+                if retry.returncode == 0:
+                    print("[FFMPEG_FINAL] Export de secours réussi avec voix + musique.", flush=True)
+                else:
+                    details = retry_err.decode(errors="ignore")
+                    print("[FFMPEG_FINAL_ERROR] " + details[-6000:], flush=True)
+                    raise RuntimeError(
+                        f"FFmpeg final + mixage de secours (code {retry.returncode}) : "
+                        + (details[-2200:].strip() or "aucun détail FFmpeg")
+                    )
+            else:
+                # Garder le journal complet dans les logs serveur pour identifier précisément l'erreur.
+                print("[FFMPEG_FINAL_ERROR] " + details[-6000:], flush=True)
+                excerpt = details[:900] + ("\\n...\\n" if len(details) > 1500 else "") + details[-1200:]
+                reason = " — processus tué (SIGKILL), possible limite mémoire/ressources de l'hébergeur" if p.returncode == -9 else ""
+                raise RuntimeError(f"FFmpeg final (code {p.returncode}){reason} : " + (excerpt[-1500:] or "aucun détail FFmpeg"))
         stage = "contrôle qualité du MP4 final"
         quality = await engine.validate_output(output, expected_duration=voice_seconds)
         print(
