@@ -1499,3 +1499,44 @@ async def post_init(app):
 
 def main():
     if not TOKEN:
+        raise SystemExit("TELEGRAM_BOT_TOKEN manquant dans les variables d'environnement.")
+    for binary in ("ffmpeg","ffprobe"):
+        if shutil.which(binary) is None:
+            raise SystemExit(f"{binary} introuvable : installe FFmpeg sur l'hébergement.")
+    # Les délais par défaut de Telegram sont trop courts pour téléverser une vidéo.
+    # On garde un délai normal pour le polling et un délai long pour les médias.
+    telegram_request = HTTPXRequest(
+        connection_pool_size=8, connect_timeout=30, read_timeout=180,
+        write_timeout=1800, media_write_timeout=1800, pool_timeout=60
+    )
+    polling_request = HTTPXRequest(
+        connection_pool_size=2, connect_timeout=30, read_timeout=60,
+        write_timeout=30, pool_timeout=30
+    )
+    app = (
+        Application.builder().token(TOKEN)
+        .request(telegram_request).get_updates_request(polling_request)
+        .post_init(post_init).build()
+    )
+    app.add_handler(CommandHandler("start", start))
+    app.add_handler(CommandHandler("aide", help_cmd))
+    app.add_handler(CommandHandler("video", video_command))
+    app.add_handler(CommandHandler("renvoyer", resend_last_video))
+    app.add_handler(CommandHandler("reset", reset))
+    app.add_handler(CommandHandler("supprimer_session", delete_session))
+    app.add_handler(CommandHandler("promo", promo_menu))
+    app.add_handler(MessageHandler(filters.PHOTO, receive_photo))
+    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, receive_text))
+    print("Anime Révolution AI — mode simple images vers vidéo démarré.")
+    # Python 3.14 no longer creates a default event loop implicitly.
+    # python-telegram-bot 21.10 expects one when run_polling() starts.
+    loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(loop)
+    try:
+        app.run_polling(drop_pending_updates=True)
+    finally:
+        if not loop.is_closed():
+            loop.close()
+
+if __name__ == "__main__":
+    main()
