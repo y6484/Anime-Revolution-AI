@@ -10,6 +10,7 @@ import subprocess
 import signal
 import tempfile
 import time
+from datetime import datetime, timezone
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -38,6 +39,7 @@ MAX_PHOTOS = int(os.getenv("MAX_PHOTOS", "30"))
 MAX_MEDIA_MB = int(os.getenv("MAX_MEDIA_MB", "45"))
 MAX_SCRIPT = 12000
 MAX_VIDEO_SECONDS = int(os.getenv("MAX_VIDEO_SECONDS", "600"))
+DAILY_VIDEO_LIMIT = max(1, int(os.getenv("DAILY_VIDEO_LIMIT", "2")))
 DEFAULT_QUALITY = os.getenv("DEFAULT_QUALITY", "720")
 VOICE_MALE = os.getenv("TTS_VOICE_MALE", "fr-FR-HenriNeural")
 VOICE_FEMALE = os.getenv("TTS_VOICE_FEMALE", "fr-FR-DeniseNeural")
@@ -64,6 +66,28 @@ def db_init():
             id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, created_at TEXT DEFAULT CURRENT_TIMESTAMP,
             title TEXT, output_path TEXT, status TEXT DEFAULT 'created')""")
 
+        con.execute("""CREATE TABLE IF NOT EXISTS video_usage(
+            user_id INTEGER NOT NULL, usage_date TEXT NOT NULL, videos INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY(user_id, usage_date))""")
+
+def _usage_date():
+    # Mali uses UTC+0, so this date also matches the user's local calendar day.
+    return datetime.now(timezone.utc).date().isoformat()
+
+def daily_video_count(uid):
+    with sqlite3.connect(DB) as con:
+        row = con.execute(
+            "SELECT videos FROM video_usage WHERE user_id=? AND usage_date=?",
+            (int(uid), _usage_date())
+        ).fetchone()
+    return int(row[0]) if row else 0
+
+def record_video_creation(uid):
+    with sqlite3.connect(DB) as con:
+        con.execute("""INSERT INTO video_usage(user_id,usage_date,videos) VALUES(?,?,1)
+            ON CONFLICT(user_id,usage_date) DO UPDATE SET videos=videos+1""",
+            (int(uid), _usage_date()))
+
 def session(uid):
     if uid not in SESSIONS:
         folder = DATA / "users" / str(uid)
@@ -81,7 +105,7 @@ def session(uid):
             "panels_ready": False, "videos": videos,
             "music": music_file if music_file.is_file() else None,
             "script": script_file.read_text(encoding="utf-8") if script_file.is_file() else "",
-            "voice": "male", "quality": DEFAULT_QUALITY,
+            "voice": os.getenv("DEFAULT_TTS_VOICE", "female").lower(), "quality": DEFAULT_QUALITY
             "edit": {"brightness": 0, "contrast": 1, "saturation": 1}
         }
     return SESSIONS[uid]
@@ -227,6 +251,9 @@ async def set_script(update, context):
 
 async def series_request(update, context, request_text, force_continue=False):
     uid = update.effective_user.id
+    if daily_video_count(uid) >= DAILY_VIDEO_LIMIT:
+        await reply(update, f"⏳ Limite quotidienne atteinte : {DAILY_VIDEO_LIMIT} vidéos par jour. Reviens demain.")
+        return
     if not GEMINI_KEY:
         await reply(update, "La V4 nécessite GEMINI_API_KEY pour le récit et les illustrations.")
         return
@@ -803,7 +830,10 @@ async def make_voice_with_word_boundaries(text, output, voice):
 
 
 async def video_command(update, context):
-    """Temporary reliable workflow: narrate uploaded manga pages, then render them with cinematic motion."""
+    """Narrate uploaded manga pages, then render them with cinematic motion."""
+    if daily_video_count(update.effective_user.id) >= DAILY_VIDEO_LIMIT:
+        await reply(update, f"⏳ Limite quotidienne atteinte : {DAILY_VIDEO_LIMIT} vidéos par jour. Reviens demain.")
+        return
     s = session(update.effective_user.id)
     if not s["photos"] and not s["videos"]:
         await reply(update, "📸 Envoie d’abord les pages du manga dans l’ordre, puis appuie sur CRÉER VIDÉO.")
@@ -1031,6 +1061,9 @@ def duration(path):
 async def create_video(update, context):
     uid = update.effective_user.id
     s = session(uid)
+    if daily_video_count(uid) >= DAILY_VIDEO_LIMIT:
+        await reply(update, f"⏳ Limite quotidienne atteinte : {DAILY_VIDEO_LIMIT} vidéos par jour. Reviens demain.")
+        return
     if ACTIVE_JOBS:
         await reply(update, "⏳ Une création est déjà en cours sur le serveur. Attends sa fin.")
         return
@@ -1278,6 +1311,8 @@ async def create_video(update, context):
             f"| audio={quality['audio_codec']} | {quality['size_bytes'] / (1024 * 1024):.2f} Mo",
             flush=True,
         )
+        # Count a completed render even if Telegram later has an upload problem.
+        record_video_creation(uid)
         stage = "enregistrement et envoi de la vidéo"
         final = s["folder"] / output.name
         shutil.copy2(output, final)
