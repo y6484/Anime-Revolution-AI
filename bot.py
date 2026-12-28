@@ -105,7 +105,7 @@ def session(uid):
             "panels_ready": False, "videos": videos,
             "music": music_file if music_file.is_file() else None,
             "script": script_file.read_text(encoding="utf-8") if script_file.is_file() else "",
-            "voice": os.getenv("DEFAULT_TTS_VOICE", "female").lower(), "quality": DEFAULT_QUALITY
+            "voice": os.getenv("DEFAULT_TTS_VOICE", "female").lower(), "quality": DEFAULT_QUALITY,
             "edit": {"brightness": 0, "contrast": 1, "saturation": 1}
         }
     return SESSIONS[uid]
