@@ -10,7 +10,7 @@ from PIL import Image, ImageEnhance, ImageFilter, ImageOps
 
 
 class VideoEngine:
-    def __init__(self, work_dir, width=720, height=1280, fps=24, zoom=0.06):
+    def __init__(self, work_dir, width=720, height=1280, fps=30, zoom=0.06):
         self.work_dir = Path(work_dir)
         self.width = int(width)
         self.height = int(height)
