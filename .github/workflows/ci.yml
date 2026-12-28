@@ -1,0 +1,28 @@
+name: Anime Revolution AI checks
+
+on:
+  push:
+    branches: [main, claude-renderer-integration]
+  pull_request:
+    branches: [main]
+
+jobs:
+  python-and-media-smoke-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install FFmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+      - name: Install test dependency
+        run: python -m pip install --upgrade pip Pillow
+      - name: Compile project modules
+        run: python -m compileall -q .
+      - name: Run media engine smoke tests
+        run: python -m unittest discover -s tests -v
