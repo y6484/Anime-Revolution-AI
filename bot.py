@@ -1248,12 +1248,15 @@ async def create_video(update, context):
         # La musique est calée sur la durée de la narration et automatiquement
         # atténuée dès que la voix parle (sidechain), puis remontée dans les pauses.
         audio_mix = (
-            f"[1:a]anull[voice];"
+            # La voix est séparée en deux sorties : sidechaincompress consomme
+            # sa propre copie comme signal de détection, tandis que l'autre
+            # copie reste disponible pour le mixage final.
+            f"[1:a]asplit=2[voice_sc][voice_mix];"
             f"[2:a]volume=0.34,apad,atrim=0:{voice_seconds:.3f},"
             f"asetpts=PTS-STARTPTS[bg];"
-            f"[bg][voice]sidechaincompress=threshold=0.035:ratio=8:"
+            f"[bg][voice_sc]sidechaincompress=threshold=0.035:ratio=8:"
             f"attack=18:release=380[ducked];"
-            f"[voice][ducked]amix=inputs=2:duration=first:dropout_transition=2[a]"
+            f"[voice_mix][ducked]amix=inputs=2:duration=first:dropout_transition=2[a]"
         )
         args = ["ffmpeg","-y","-threads","1","-filter_threads","1","-filter_complex_threads","1","-i",str(joined),"-i",str(voice),"-i",str(music_path)]
         args += ["-filter_complex",audio_mix,"-map","0:v","-map","[a]"]
