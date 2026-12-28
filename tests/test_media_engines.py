@@ -72,5 +72,29 @@ class MediaEngineTests(unittest.TestCase):
         self.assertGreater(output.stat().st_size, 1000)
 
 
+class BotWiringTests(unittest.TestCase):
+    def test_core_commands_and_media_handlers_are_registered(self):
+        source = (Path(__file__).resolve().parents[1] / "bot.py").read_text(encoding="utf-8")
+        for expected in (
+            'CommandHandler("manga", manga_command)',
+            'CommandHandler("continue", continue_command)',
+            'CommandHandler("series", series_list_command)',
+            'CommandHandler("video", video_command)',
+            'MessageHandler(filters.PHOTO, receive_photo)',
+            'MessageHandler(filters.VIDEO, receive_video)',
+            'MessageHandler(filters.AUDIO | filters.VOICE, receive_audio)',
+            'CallbackQueryHandler(on_video_choice',
+        ):
+            with self.subTest(expected=expected):
+                self.assertIn(expected, source)
+
+    def test_daily_limit_and_female_default_are_configured(self):
+        source = (Path(__file__).resolve().parents[1] / "bot.py").read_text(encoding="utf-8")
+        self.assertIn('DAILY_VIDEO_LIMIT = max(1, int(os.getenv("DAILY_VIDEO_LIMIT", "2")))', source)
+        self.assertIn('"voice": os.getenv("DEFAULT_TTS_VOICE", "female").lower()', source)
+        self.assertIn("record_video_creation(uid)", source)
+
+
+
 if __name__ == "__main__":
     unittest.main()
