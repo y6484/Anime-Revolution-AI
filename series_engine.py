@@ -112,6 +112,32 @@ def identify_manga(api_key, model, reference_images=None):
     except Exception as exc:
         raise RuntimeError("Identification du manga impossible : " + str(exc)[:180]) from None
 
+def validate_segment_payload(obj):
+    """Validate the model response before it can become saved series progress."""
+    if not isinstance(obj, dict):
+        raise ValueError("la réponse doit être un objet JSON")
+    narration = obj.get("narration")
+    scenes = obj.get("scenes")
+    checkpoint = obj.get("checkpoint")
+    if not isinstance(narration, str) or not narration.strip():
+        raise ValueError("narration absente ou invalide")
+    word_count = len(narration.split())
+    if word_count < 60 or word_count > 260:
+        raise ValueError(f"longueur de narration incohérente ({word_count} mots)")
+    if not isinstance(scenes, list) or len(scenes) != 4:
+        raise ValueError("exactement 4 scènes sont requises")
+    clean_scenes = []
+    for index, scene in enumerate(scenes, start=1):
+        if not isinstance(scene, str) or len(scene.strip()) < 12:
+            raise ValueError(f"description de scène {index} absente ou trop courte")
+        clean_scenes.append(scene.strip())
+    if not isinstance(checkpoint, str) or not checkpoint.strip():
+        raise ValueError("point de reprise absent ou invalide")
+    if len(checkpoint.strip()) > 4000:
+        raise ValueError("point de reprise trop long")
+    return {"narration": narration.strip(), "scenes": clean_scenes, "checkpoint": checkpoint.strip()}
+
+
 def create_segment(api_key, model, title, checkpoint, part, reference_images=None):
     continuity=("Continue exactement après ce dernier point validé, sans le répéter : "+checkpoint) if checkpoint else "Commence au début de l'histoire visible dans les pages fournies."
     prompt=f"""Crée un récap narratif fidèle en français pour {title}, partie {part}.
@@ -127,8 +153,7 @@ Retourne uniquement un JSON valide : {{ "narration": "...", "scenes": ["...","..
         {"contents":[{"parts":parts}],"generationConfig":{"responseMimeType":"application/json","temperature":0.3}},120)
     try:
         obj=json.loads(data["candidates"][0]["content"]["parts"][0]["text"])
-        if len(obj["scenes"])!=4 or not obj["narration"] or not obj["checkpoint"]: raise ValueError("champs incomplets")
-        return obj
+        return validate_segment_payload(obj)
     except Exception as exc:
         raise RuntimeError("Scénario V4 invalide : "+str(exc)[:200]) from None
 
