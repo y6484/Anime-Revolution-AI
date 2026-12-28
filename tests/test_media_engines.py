@@ -62,6 +62,7 @@ class MediaEngineTests(unittest.TestCase):
             graph = audio_engine.build_audio_filter(1.5, sidechain=sidechain)
             command = [
                 FFMPEG, "-y", "-hide_banner", "-loglevel", "error",
+                "-f", "lavfi", "-i", "color=c=black:s=16x16:r=1:d=1.5",
                 "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=24000:duration=1.5",
                 "-f", "lavfi", "-i", "sine=frequency=220:sample_rate=22050:duration=1.5",
                 "-filter_complex", graph, "-map", "[a]", "-t", "1.5",
