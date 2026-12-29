@@ -4,7 +4,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
 WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
-COPY bot.py freemodel_client.py supabase_backend.py series_engine.py video_engine.py animation_engine.py music_engine.py audio_engine.py promo_engine.py .
+COPY bot.py freemodel_client.py supabase_backend.py series_engine.py video_engine.py animation_engine.py music_engine.py audio_engine.py promo_engine.py scene_motion.py studio_quality.py .
 COPY catalogue ./catalogue
 RUN mkdir -p /app/data
 VOLUME ["/app/data"]
