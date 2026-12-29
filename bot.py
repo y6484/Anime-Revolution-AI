@@ -1141,21 +1141,25 @@ def split_narration_for_media(script, count):
 
 
 def with_call_to_action(script):
-    """Append the Mini Storm subscription outro once, for voice and subtitles."""
+    """Append the exact Mini Storm subscription outro once, for voice and subtitles."""
     narration = (script or "").strip()
     outro = "Abonne-toi pour la suite sur Mini Storm."
-    ending = narration[-220:].casefold()
-    if "mini storm" in ending and re.search(r"\babonne[- ]toi\b", ending):
+    if re.search(r"\\babonne-toi pour la suite sur mini storm[.!]?\\s*$", narration, re.IGNORECASE):
         return narration
-    # Replace an older channel outro instead of keeping the former page name.
+    # Replace any previous channel outro, including older Mini Storm wording.
     narration = re.sub(
-        r"(?:\n\s*){1,2}Abonne[- ]toi\b[^\n]*$",
+        r"(?:\\n\\s*){1,2}Abonne[- ]toi\\b[^\\n]*$",
         "",
         narration,
         flags=re.IGNORECASE,
     ).strip()
-    return (narration + "\n\n" + outro).strip()
-
+    narration = re.sub(
+        r"\\s+Abonne[- ]toi\\b[^.!?\\n]*(?:[.!?])?\\s*$",
+        "",
+        narration,
+        flags=re.IGNORECASE,
+    ).strip()
+    return (narration + "\\n\\n" + outro).strip()
 
 def duration(path):
     out = run("ffprobe","-v","error","-show_entries","format=duration","-of","csv=p=0",str(path))
