@@ -27,9 +27,11 @@ import animation_engine
 import music_engine
 import audio_engine
 import promo_engine
+import studio_quality
 
 TOKEN = os.getenv("TELEGRAM_BOT_TOKEN")
 GEMINI_KEY = os.getenv("GEMINI_API_KEY")
+GEMINI_TTS_ENABLED = os.getenv("ENABLE_GEMINI_TTS", "false").strip().lower() in {"1", "true", "yes", "on"}
 FREEMODEL_KEY = os.getenv("FREEMODEL_API_KEY")
 FREEMODEL_BASE_URL = os.getenv("FREEMODEL_BASE_URL", "https://freemodel.in/v1")
 FREEMODEL_MODEL = os.getenv("FREEMODEL_VISION_MODEL", os.getenv("FREEMODEL_MODEL"))
@@ -943,7 +945,7 @@ async def make_voice(text, output, voice):
     failures = []
 
     # 1) Gemini TTS. Do not retry quota errors: switch immediately to a fallback.
-    if GEMINI_KEY and "gemini" not in TTS_UNAVAILABLE:
+    if GEMINI_KEY and GEMINI_TTS_ENABLED and "gemini" not in TTS_UNAVAILABLE:
         payload = {
             "contents": [{"parts": [{"text": narration}]}],
             "generationConfig": {
@@ -1200,6 +1202,16 @@ async def create_video(update, context):
     if not s["script"]:
         await reply(update, "Il manque la narration. Utilise /texte ou 🤖 ANALYSE IA.")
         return
+    vague_labels = studio_quality.find_appearance_labels(s["script"])
+    if vague_labels:
+        examples = ", ".join(vague_labels[:3])
+        await reply(
+            update,
+            "⚠️ La narration contient encore des descriptions vagues de personnages : "
+            + examples
+            + ". Remplace-les par leurs vrais noms dans ✍️ NARRATION, ou reformule sans décrire leur apparence, puis relance la vidéo."
+        )
+        return
     ACTIVE_JOBS.add(uid)
     TTS_UNAVAILABLE.clear()  # Réévaluer les moteurs au début de chaque nouvelle vidéo.
     status = None
@@ -1317,7 +1329,7 @@ async def create_video(update, context):
             if src.suffix.lower() in {".mp4",".mov",".mkv",".webm"}:
                 cmd = engine.video_command(src, per, clip)
             else:
-                cmd = engine.image_command(src, i, per, clip)
+                cmd = engine.image_command(src, i, per, clip, motion_hint=narration_segments[i])
             await engine.run(cmd, f"média {i+1}/{len(media)}")
             clips.append(clip)
             await status.edit_text(f"🎞️ Montage : {i+1}/{len(media)} éléments traités…")

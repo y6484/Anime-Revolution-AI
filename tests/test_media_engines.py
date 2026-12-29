@@ -10,6 +10,8 @@ from PIL import Image
 
 import music_engine
 import audio_engine
+import scene_motion
+import studio_quality
 from video_engine import VideoEngine
 
 
@@ -49,6 +51,41 @@ class MediaEngineTests(unittest.TestCase):
         self.assertNotIn("random", video_filter.lower())
         self.assertIn("threads=1", joined)
         self.assertIn("-frames:v", command)
+
+    def test_narration_quality_flags_appearance_labels(self):
+        self.assertEqual(
+            studio_quality.find_appearance_labels("Le garçon aux cheveux noirs attaque."),
+            ["le garcon aux cheveux noirs"],
+        )
+        self.assertEqual(
+            studio_quality.find_appearance_labels("Boruto attaque son adversaire."),
+            [],
+        )
+
+    def test_scene_motion_uses_story_cues_without_randomness(self):
+        self.assertEqual(scene_motion.choose_motion("Un long silence s'installe."), "hold")
+        self.assertEqual(scene_motion.choose_motion("Le héros découvre une nouvelle salle."), "pull_out")
+        self.assertEqual(scene_motion.choose_motion("Il attaque son adversaire."), "push_in")
+        hold = scene_motion.zoom_expression("hold", 0.04, 90)
+        pull = scene_motion.zoom_expression("pull_out", 0.04, 90)
+        push = scene_motion.zoom_expression("push_in", 0.04, 90)
+        self.assertEqual(hold, "'1.0080'")
+        self.assertIn("1.0400-0.0400", pull)
+        self.assertIn("1+0.0400", push)
+        self.assertNotIn("random", hold + pull + push)
+
+    def test_image_command_accepts_scene_motion_hint(self):
+        source = self.work / "page_hint.png"
+        Image.new("RGB", (500, 800), (30, 60, 90)).save(source)
+        engine = VideoEngine(self.work, width=360, height=640, fps=8, zoom=0.04)
+        command = engine.image_command(
+            source, 0, 1.0, self.work / "hold.mp4",
+            motion_hint="Un silence s'installe pendant que le personnage observe."
+        )
+        video_filter = command[command.index("-vf") + 1]
+        self.assertIn("z='1.0080'", video_filter)
+        self.assertIn("x='iw/2-(iw/zoom/2)'", video_filter)
+        self.assertNotIn("random", video_filter.lower())
 
     def test_music_engine_creates_a_valid_audio_file(self):
         output = self.work / "music.wav"
@@ -116,8 +153,12 @@ class BotWiringTests(unittest.TestCase):
         source = (Path(__file__).resolve().parents[1] / "bot.py").read_text(encoding="utf-8")
         self.assertIn('DAILY_VIDEO_LIMIT = max(1, int(os.getenv("DAILY_VIDEO_LIMIT", "2")))', source)
         self.assertIn("fps=30, zoom=0.025", source)
+        self.assertIn("motion_hint=narration_segments[i]", source)
         self.assertIn('"voice": "female"', source)
         self.assertIn('s["voice"] = "female"', source)
+        self.assertIn('GEMINI_TTS_ENABLED', source)
+        self.assertIn('ENABLE_GEMINI_TTS', source)
+        self.assertIn('studio_quality.find_appearance_labels', source)
         self.assertIn('gTTS français (genre non garanti)', source)
         self.assertIn('voix française disponible, genre féminin non garanti', source)
         self.assertIn('le garçon aux cheveux noirs', source)

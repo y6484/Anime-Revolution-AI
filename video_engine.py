@@ -8,6 +8,8 @@ from pathlib import Path
 
 from PIL import Image, ImageEnhance, ImageFilter, ImageOps
 
+import scene_motion
+
 
 class VideoEngine:
     def __init__(self, work_dir, width=720, height=1280, fps=30, zoom=0.06):
@@ -116,15 +118,17 @@ class VideoEngine:
         except Exception as exc:
             raise ValueError(f"image illisible ({type(exc).__name__})") from exc
 
-    def image_command(self, source, index, seconds, output):
-        """Render a centered, smooth zoom for each manga panel without moving crop jitter."""
+    def image_command(self, source, index, seconds, output, motion_hint=None):
+        """Render a centered, smooth scene-aware move without random shake."""
         source = self.prepare_image(source, index)
         frames = max(2, round(float(seconds) * self.fps))
-        zoom_amount = max(0.0, min(self.zoom, 0.20))
+        zoom_amount = max(0.0, min(self.zoom, 0.04))
+        motion = scene_motion.choose_motion(motion_hint)
+        zoom = scene_motion.zoom_expression(motion, zoom_amount, frames)
         # The prepared still already has the exact output dimensions.
-        # Apply the requested zoom only once; pre-scaling here would double it.
+        # Apply the requested move only once; all moves stay centered and bounded.
         vf = (
-            f"zoompan=z='1+{zoom_amount:.4f}*on/{max(1, frames - 1)}':"
+            f"zoompan=z={zoom}:"
             "x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':"
             f"d=1:s={self.width}x{self.height}:fps={self.fps},"
             "setsar=1,format=yuv420p"

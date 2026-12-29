@@ -43,6 +43,7 @@ Tu peux aussi lancer `/ia` manuellement. Configure `FREEMODEL_API_KEY` et un mod
 - `FREEMODEL_VISION_MODEL` : facultative ; si absente, le bot lit `/v1/models` et choisit automatiquement le modèle disponible le moins coûteux portant la capacité `vision`.
 - `FREEMODEL_MODEL` : ancien alias facultatif pour l'identifiant du modèle.
 - `GEMINI_API_KEY` : fournisseur de secours pour l'analyse principale et certaines fonctions V4/V5.
+- `ENABLE_GEMINI_TTS` : défaut `false` en mode budget zéro ; passer à `true` uniquement si le compte dispose explicitement d'un quota TTS utilisable.
 - `GEMINI_MODEL` : facultative, défaut `gemini-2.5-flash`.
 - `DATA_DIR` : dossier de stockage persistant.
 - `MAX_PHOTOS` : défaut 30.
@@ -131,3 +132,20 @@ Le catalogue classe les œuvres par origine lorsqu'elle est connue et affiche un
 - La progression actuelle du moteur de récapitulatif et les fichiers `series_engine.py` / `video_engine.py` ne sont pas modifiés par le catalogue.
 
 Cette première livraison active la recherche de métadonnées et les liens officiels. L'import automatique de chapitres n'est possible que pour une plateforme offrant une API documentée et un droit d'accès explicite ; aucun connecteur de téléchargement de chapitres n'est activé dans cette version.
+
+
+## Mini Storm AI Studio — mode gratuit
+
+Le studio conserve les moteurs existants et ajoute une direction de caméra déterministe par scène :
+- les scènes calmes ou de dialogue peuvent rester presque fixes ;
+- les scènes de découverte utilisent un léger recul ;
+- les scènes d'action utilisent un léger rapprochement ;
+- aucun mouvement aléatoire, tremblement ou déplacement brusque n'est ajouté.
+
+Le choix est déduit du segment de narration associé à chaque image. Il s'agit de mouvements de caméra FFmpeg, pas d'une génération vidéo IA de personnages. Cette approche fonctionne sans abonnement ni appel API supplémentaire et reste adaptée à un hébergement limité.
+
+Avant le montage, un contrôle de narration bloque les descriptions physiques génériques courantes (par exemple « le garçon aux cheveux noirs ») afin de demander une correction avant de produire la vidéo.
+
+En mode budget zéro, Gemini TTS est désactivé par défaut (ENABLE_GEMINI_TTS=false). Le bot essaie ensuite Edge TTS, gTTS puis eSpeak NG hors ligne. Les voix et leur disponibilité dépendent des services accessibles depuis l'hébergement ; gTTS ne garantit pas le genre de voix. Gemini TTS peut être réactivé explicitement si le compte dispose d'un quota adapté.
+
+Les étapes de montage, le format 9:16, la résolution choisie, le mixage audio et le contrôle MP4 existants sont conservés. Aucune clé API supplémentaire n'est requise pour ces nouveaux contrôles.
