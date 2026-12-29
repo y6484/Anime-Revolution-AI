@@ -637,7 +637,10 @@ MISSION — COMPRENDRE LES SCÈNES PAR L'IMAGE :
 1. Analyse chaque image même si elle ne contient aucun texte, aucune bulle ou aucun dialogue.
 2. Avant d'écrire, établis mentalement une fiche d'identité des personnages récurrents à partir de leurs traits visibles : visage, coiffure, vêtements distinctifs, accessoires, emblèmes et continuité entre les cases.
 3. Identifie les personnages par leur vrai nom uniquement lorsque l'identité est suffisamment confirmée par l'image et le contexte visuel du manga. Ne déduis jamais un nom sur la seule base d'une supposition.
-4. RÈGLE PRIORITAIRE DES NOMS : dans CHAQUE segment [IMAGE], nomme explicitement chaque personnage identifié qui agit ou dont la réaction est importante. Dès qu'un personnage prend une action, commence si possible par son nom (ex. « Boruto comprend… », « Sarada intervient… »). Ne remplace pas systématiquement les noms par « il », « elle », « lui », « l'autre » ou « le jeune ninja » : les pronoms peuvent compléter une phrase, mais le nom doit rester clair dans chaque segment. Si plusieurs personnages interagissent, nomme clairement qui fait quoi et à qui. Réutilise exactement les mêmes noms d'un segment à l'autre. Si l'identité n'est pas certaine, n'invente pas de nom : emploie une désignation neutre et cohérente.
+4. RÈGLE ABSOLUE D'IDENTIFICATION : recherche d'abord les noms propres dans les dialogues, bulles, inscriptions, indices narratifs et la continuité des images. Si le manga ou les personnages sont reconnaissables avec une confiance raisonnable, utilise leurs vrais noms, jamais une description physique.
+5. INTERDICTION DES DESCRIPTIONS À LA PLACE DES NOMS : n'écris JAMAIS « le garçon aux cheveux noirs », « le garçon aux cheveux blancs », « la fille », « l'homme masqué », « le jeune homme », « le type », ni une description de coiffure/vêtement/couleur pour désigner quelqu'un.
+6. Si le nom ne peut réellement pas être confirmé, reformule autour de l'action ou du rôle déjà établi (« son adversaire », « son allié ») ou omets le sujet si la phrase reste claire. N'invente jamais de nom et ne remplace jamais le nom par une description physique.
+7. Dans CHAQUE segment [IMAGE], nomme explicitement par leur vrai nom les personnages identifiés qui agissent ou réagissent. Réutilise exactement les mêmes noms d'un segment à l'autre. Si plusieurs personnages interagissent, nomme clairement qui fait quoi et à qui.
 5. Distingue soigneusement les personnages qui se ressemblent. Ne confonds pas deux personnages et ne transforme pas un personnage secondaire en personnage principal.
 6. Identifie les actions réellement visibles : gestes, déplacements, affrontements, esquives, réactions, arrivées, départs et changements de situation.
 7. Reconstitue la continuité entre les images : qui agit, dans quel ordre, sur qui ou quoi, et quelles conséquences sont réellement montrées.
@@ -654,9 +657,10 @@ FORMAT OBLIGATOIRE :
 NARRATION :
 - Français naturel, captivant et fluide ; raconte l'histoire, pas une liste de descriptions.
 - Explique les actions, leurs conséquences et les enjeux avec des transitions naturelles.
-- Chaque segment doit nommer explicitement les personnages identifiés qui agissent ou réagissent ; le spectateur ne doit jamais devoir deviner qui est « il » ou « elle ».
-- Quand plusieurs personnages sont présents, distingue clairement leurs actions et leurs réactions en citant leurs noms.
-- N'invente jamais un nom : en cas de doute, utilise une désignation neutre cohérente.
+- Cite les vrais noms des personnages dès qu'ils sont identifiables, dans chaque segment où ils agissent ou réagissent.
+- INTERDIT : « le garçon aux cheveux noirs », « la fille », « l'homme masqué », « le jeune homme » ou toute désignation fondée sur l'apparence.
+- Si le nom est incertain, reformule autour de l'action ou du rôle déjà établi ; ne remplace jamais le nom par une description physique et n'invente aucun nom.
+- Vérifie la cohérence des noms entre toutes les images et tous les lots.
 - Ne recopie pas les dialogues. Ne dis jamais « on voit » ou « sur cette image ».
 - Évite les descriptions inutiles de vêtements, couleurs, cadrages et décors.
 - Chaque segment doit être assez court pour être synchronisé avec son image.
@@ -1018,22 +1022,25 @@ async def make_voice(text, output, voice):
     finally:
         edge_path.unlink(missing_ok=True)
 
-    # 3) gTTS has no reliable gender selector. Skip it for female narration
-    # rather than silently returning to the masculine-sounding default voice.
-    if voice != "female":
-        gtts_path = output.with_name(output.stem + ".gtts.mp3")
-        try:
-            from gtts import gTTS
-            await asyncio.to_thread(gTTS(text=narration, lang="fr", slow=False).save, str(gtts_path))
-            await convert_mp3(gtts_path, "gTTS français")
-            return
-        except Exception as exc:
-            failures.append("gTTS: " + str(exc)[:180])
-            print(f"[TTS] gTTS indisponible: {str(exc)[:180]}", flush=True)
-        finally:
-            gtts_path.unlink(missing_ok=True)
-    else:
-        print("[TTS] gTTS ignoré : le genre féminin n'est pas garanti.", flush=True)
+    # 3) gTTS is the network fallback even for female sessions.
+    # Its French voice gender is not selectable, so log the limitation instead
+    # of aborting the whole video when Gemini quota and Edge are unavailable.
+    gtts_path = output.with_name(output.stem + ".gtts.mp3")
+    try:
+        from gtts import gTTS
+        await asyncio.to_thread(gTTS(text=narration, lang="fr", slow=False).save, str(gtts_path))
+        await convert_mp3(
+            gtts_path,
+            "gTTS français (genre non garanti)" if voice == "female" else "gTTS français"
+        )
+        if voice == "female":
+            print("[TTS] Secours gTTS utilisé : voix française disponible, genre féminin non garanti.", flush=True)
+        return
+    except Exception as exc:
+        failures.append("gTTS: " + str(exc)[:180])
+        print(f"[TTS] gTTS indisponible: {str(exc)[:180]}", flush=True)
+    finally:
+        gtts_path.unlink(missing_ok=True)
 
     # 4) Offline fallback: works without internet or API quota.
     try:
