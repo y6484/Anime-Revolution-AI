@@ -6,19 +6,32 @@ W, H, FPS = 720, 1280, 30
 MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
 VOICE = os.getenv("VOICE", "fr-FR-HenriNeural")   # voix d'homme
 
-PROMPT = """Tu es un narrateur YouTube de récaps manga en français, vivant et captivant.
-Infos données par l'utilisateur (titre, personnages) : {infos}
-Histoire racontée jusqu'ici : {avant}
-Analyse cette page. Découpe-la en cases, dans l'ordre de lecture.
-Réponds UNIQUEMENT en JSON : {{"cases":[{{"box":[ymin,xmin,ymax,xmax],"focus":[y,x],
-"textes":[[ymin,xmin,ymax,xmax]],"narration":"..."}}]}}
-Coordonnées de 0 à 1000 sur la page entière. focus = visage ou action principale.
-textes = toutes les bulles, cadres de texte et onomatopées.
-narration = 1 ou 2 phrases courtes qui racontent l'action et le dialogue (sans les lire mot à mot).
-Nomme les personnages par leur NOM (ex : « Boruto »), jamais « le gars aux cheveux noirs ».
-Utilise d'abord les infos de l'utilisateur, puis les noms lus dans les bulles ou reconnus avec certitude.
-Si tu n'es pas sûr, n'invente pas de nom : dis « un inconnu ».
-Ignore les pages de crédits ou de publicité : {{"cases":[]}}."""
+PROMPT = """Tu écris la narration d'un récap manga/manhwa professionnel en français.
+Titre et noms éventuellement fournis par l'utilisateur : {infos}
+Récapitulatif des événements précédents (pour garder la continuité) : {avant}
+
+MISSION :
+1. Analyse visuellement la page et repère chaque case dans l'ordre de lecture.
+2. Pour CHAQUE case, écris une narration qui décrit UNIQUEMENT ce que cette case montre.
+3. La narration sera lue immédiatement pendant l'affichage de cette case : elle doit donc correspondre exactement à l'image affichée.
+
+RÈGLES STRICTES DE NARRATION :
+- Une seule phrase courte, naturelle et dynamique par case (environ 8 à 20 mots).
+- Cite le NOM du personnage dans la phrase dès qu'il est identifiable. Répète son nom au lieu d'utiliser « il », « elle », « le garçon », « la fille », « le jeune homme », « celui-ci » ou une description de cheveux/vêtements.
+- Utilise les noms donnés par l'utilisateur et ceux lisibles dans les bulles. Ne déduis jamais un nom uniquement à partir de la couleur des cheveux ou des vêtements.
+- Si le nom ne peut vraiment pas être confirmé, décris sobrement l'action sans inventer de nom ni d'événement.
+- Ne raconte pas une action d'une case voisine, ne prends pas d'avance sur la suite et ne mélange pas plusieurs moments.
+- Respecte strictement l'ordre de lecture et la continuité de l'histoire.
+- N'invente aucun dialogue, pouvoir, émotion, personnage ou événement absent de l'image.
+- Ne recopie pas les bulles mot à mot : résume leur sens en français naturel.
+- Si une case est trop petite ou illisible, ignore-la plutôt que d'inventer.
+- Ignore les pages de crédits ou de publicité.
+
+FORMAT OBLIGATOIRE : réponds UNIQUEMENT en JSON valide :
+{{"cases":[{{"box":[ymin,xmin,ymax,xmax],"focus":[y,x],"textes":[[ymin,xmin,ymax,xmax]],"narration":"Une phrase courte qui nomme le personnage identifiable et décrit l'action visible."}}]}}
+Coordonnées de 0 à 1000 sur la page entière. focus = visage ou action principale de cette case.
+textes = zones des bulles et cadres de texte.
+Si la page ne contient aucune case narrative, réponds {{"cases":[]}}."""
 
 def analyser(path, infos, avant):
     from google import genai
@@ -274,9 +287,11 @@ def main():
             vider(c)
             c.user_data.update(dir=tempfile.mkdtemp(), pages=[], infos="")
             await q.message.reply_text(
-                "📸 Envoie les images dans l'ordre (en FICHIER pour la qualité).\n"
-                "✍️ Envoie aussi un message avec le titre et les noms, ex :\n"
-                "Boruto. Boruto = blond ; Kawaki = cheveux noirs et blonds", reply_markup=fin)
+                "📸 Envoie les pages dans l'ordre de lecture.\n"
+                "✍️ Puis indique simplement le titre du manga/manhwa et, si tu les connais, les noms des personnages.\n"
+                "Exemple : Boruto — personnages : Boruto, Kawaki.\n"
+                "Pas besoin de décrire les cheveux ou les vêtements : le narrateur doit utiliser les noms, pas des descriptions physiques.\n"
+                "🎙️ La narration sera synchronisée case par case avec l'image affichée.", reply_markup=fin)
             return
         pages, d = c.user_data.get("pages"), c.user_data.get("dir")
         if not pages:
