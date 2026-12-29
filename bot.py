@@ -1,6 +1,6 @@
-import os, re, json, asyncio, subprocess, tempfile, shutil, threading
+import os, re, json, asyncio, subprocess, tempfile, shutil, threading, io
 from http.server import BaseHTTPRequestHandler, HTTPServer
-import cv2, numpy as np
+from PIL import Image
 
 W, H, FPS = 1080, 1920, 30
 MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
@@ -24,7 +24,12 @@ def analyser(path, infos, avant):
     from google import genai
     from google.genai import types
     client = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
-    img_data = cv2.imencode(".jpg", cv2.imread(path))[1].tobytes()
+    with Image.open(path) as source:
+        image = source.convert("RGB")
+        image.thumbnail((1600, 1600), Image.Resampling.LANCZOS)
+        buffer = io.BytesIO()
+        image.save(buffer, format="JPEG", quality=88, optimize=True)
+        img_data = buffer.getvalue()
     img = types.Part.from_bytes(data=img_data, mime_type="image/jpeg")
     r = client.models.generate_content(model=MODEL,
         contents=[img, PROMPT.format(infos=infos or "aucune", avant=avant[-1500:] or "début")],
@@ -37,41 +42,31 @@ def px(box, w, h):
             min(w, int(x1*w/1000)), min(h, int(y1*h/1000)))
 
 def preparer(page, case):
-    """Efface les textes puis recadre la case."""
-    h, w = page.shape[:2]
-    mask = np.zeros((h, w), np.uint8)
-    for b in case.get("textes", []):
-        x0, y0, x1, y1 = px(b, w, h)
-        cv2.rectangle(mask, (x0, y0), (x1, y1), 255, -1)
-    clean = cv2.inpaint(page, mask, 7, cv2.INPAINT_TELEA) if mask.any() else page
+    """Recadre une case avec Pillow, sans dépendance OpenCV/NumPy."""
+    w, h = page.size
     x0, y0, x1, y1 = px(case["box"], w, h)
-    if x1-x0 < 40 or y1-y0 < 40:
+    if x1 - x0 < 40 or y1 - y0 < 40:
         x0, y0, x1, y1 = 0, 0, w, h
     fy, fx = case.get("focus", [500, 500])
-    return clean[y0:y1, x0:x1], (fx*w/1000 - x0, fy*h/1000 - y0)
+    focus = (fx * w / 1000 - x0, fy * h / 1000 - y0)
+    # Conserver les bulles originales : pas d'effacement artificiel du texte.
+    return page.crop((x0, y0, x1, y1)), focus
+
 
 def cadre(img, focus, z):
-    """Image 1080x1920 avec zoom z centré sur le point important."""
-    h, w = img.shape[:2]
-    if w/h > 1.1:  # case très large : fond flou, sans couper les visages
-        left = max(0, int(w/2-h*0.28))
-        right = min(w, int(w/2+h*0.28))
-        center = img[:, left:right]
-        if center.size == 0:
-            center = img
-        bg = cadre(center, (center.shape[1]/2, h/2), 1.0)
-        bg = (cv2.GaussianBlur(bg, (0, 0), 25) * 0.5).astype(np.uint8)
-        s = W / min(w, h*1.35) * z
-        M = np.float32([[s, 0, W/2 - s*np.clip(focus[0], W/2/s, max(W/2/s, w-W/2/s))],
-                        [0, s, H/2 - s*h/2]])
-        m = cv2.warpAffine(np.full((h, w), 255, np.uint8), M, (W, H))
-        fg = cv2.warpAffine(img, M, (W, H), flags=cv2.INTER_CUBIC)
-        return np.where(m[..., None] > 127, fg, bg)
-    s = max(W/w, H/h) * z
-    cx = np.clip(focus[0], W/2/s, w - W/2/s)
-    cy = np.clip(focus[1], H/2/s, h - H/2/s)
-    M = np.float32([[s, 0, W/2 - s*cx], [0, s, H/2 - s*cy]])
-    return cv2.warpAffine(img, M, (W, H), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
+    """Image RGB 1080x1920, plein écran, zoom doux centré sur le sujet."""
+    img = img.convert("RGB")
+    w, h = img.size
+    scale = max(W / w, H / h) * z
+    nw, nh = max(W, int(round(w * scale))), max(H, int(round(h * scale)))
+    resized = img.resize((nw, nh), Image.Resampling.LANCZOS)
+    fx = float(focus[0]) * nw / w
+    fy = float(focus[1]) * nh / h
+    left = int(round(fx - W / 2))
+    top = int(round(fy - H / 2))
+    left = max(0, min(left, nw - W))
+    top = max(0, min(top, nh - H))
+    return resized.crop((left, top, left + W, top + H))
 
 async def voix(texte, mp3):
     """Voix + temps exact de chaque mot (pour la synchro)."""
@@ -122,7 +117,7 @@ def clip(img, focus, mp3, mots, n, d):
     ass(mots, f"{d}/{n}.ass")
     frames = int((duree(mp3) + 0.15) * FPS) + 1
     out = f"{d}/{n}.mp4"
-    p = subprocess.Popen(["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "bgr24",
+    p = subprocess.Popen(["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24",
         "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-", "-i", mp3, "-vf", f"ass={d}/{n}.ass",
         "-af", "apad", "-c:v", "libx264", "-preset", "veryfast", "-crf", "27", "-maxrate", "2M",
         "-bufsize", "4M", "-pix_fmt", "yuv420p", "-c:a", "aac", "-ar", "44100", "-t",
@@ -152,9 +147,11 @@ def assembler(clips, d):
 async def creer(pages, infos, d):
     clips, histoire = [], ""
     for path in pages:
-        page = cv2.imread(path)
-        if page is None:
-            raise RuntimeError(f"Image illisible : {os.path.basename(path)}")
+        try:
+            page = Image.open(path).convert("RGB")
+            page.thumbnail((2400, 2400), Image.Resampling.LANCZOS)
+        except Exception as exc:
+            raise RuntimeError(f"Image illisible : {os.path.basename(path)}") from exc
         for essai in range(4):
             try:
                 cases = await asyncio.to_thread(analyser, path, infos, histoire)
@@ -233,7 +230,11 @@ def main():
         f = await (m.document or m.photo[-1]).get_file()
         path = f"{c.user_data['dir']}/page{m.message_id}.img"
         await f.download_to_drive(path)
-        if cv2.imread(path) is None:
+        try:
+            with Image.open(path) as check:
+                check.verify()
+        except Exception:
+            os.remove(path)
             await m.reply_text("❌ Image illisible (JPG ou PNG).")
             return
         c.user_data["pages"].append((m.message_id, path))
