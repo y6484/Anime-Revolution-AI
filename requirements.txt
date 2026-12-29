@@ -1,5 +1,4 @@
 python-telegram-bot==22.*
 google-genai
 edge-tts>=7,<8
-opencv-python-headless
-numpy
+Pillow>=10,<14
