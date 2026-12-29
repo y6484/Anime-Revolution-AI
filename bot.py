@@ -1330,9 +1330,26 @@ async def create_video(update, context):
             make_ass_word_timed(word_events, voice_seconds, subtitle_file)
         else:
             make_ass(spoken_script, voice_seconds, subtitle_file)
-        subtitle_filter = "ass=" + str(subtitle_file).replace("\\", "/").replace(":", "\\:")
-        # Creator mark inspired by the reference video.
-        subtitle_filter += ",drawtext=font='DejaVu Sans':text='MINI STORM':fontcolor=white:fontsize=27:borderw=3:bordercolor=black:shadowcolor=black@0.65:shadowx=2:shadowy=2:x=24:y=h-112"
+        outro_start = max(0.0, voice_seconds - 3.8)
+        enable_outro = f"gte(t,{outro_start:.3f})"
+        # Reference-inspired end card: black background, red subscribe pill and Mini Storm identity.
+        end_card = (
+            f"drawbox=x=0:y=0:w=iw:h=ih:color=black:t=fill:enable='{enable_outro}',"
+            f"drawtext=font='DejaVu Sans':text='MINI STORM':fontcolor=white:fontsize=58:"
+            f"borderw=2:bordercolor=black:x=(w-text_w)/2:y=h*0.34:enable='{enable_outro}',"
+            f"drawbox=x=(w-430)/2:y=h*0.49:w=430:h=92:color=0xE62117:t=fill:enable='{enable_outro}',"
+            f"drawtext=font='DejaVu Sans':text='ABONNE-TOI':fontcolor=white:fontsize=40:"
+            f"x=(w-text_w)/2:y=h*0.49+20:enable='{enable_outro}',"
+            f"drawtext=font='DejaVu Sans':text='LIKE  •  PARTAGE':fontcolor=white:fontsize=30:"
+            f"borderw=1:bordercolor=black:x=(w-text_w)/2:y=h*0.66:enable='{enable_outro}'"
+        )
+        subtitle_filter = end_card + ",ass=" + str(subtitle_file).replace("\\", "/").replace(":", "\\:")
+        # Small Mini Storm creator mark remains visible over manga panels, not over the end card.
+        subtitle_filter += (
+            f",drawtext=font='DejaVu Sans':text='MINI STORM':fontcolor=white:fontsize=27:"
+            f"borderw=3:bordercolor=black:shadowcolor=black@0.65:shadowx=2:shadowy=2:"
+            f"x=24:y=h-112:enable='lt(t,{outro_start:.3f})'"
+        )
         # Une musique importée par l'utilisateur reste prioritaire.
         # Sinon, le moteur compose une piste originale selon l'ambiance du récit.
         if s["music"] and Path(s["music"]).is_file():
