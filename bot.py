@@ -43,6 +43,7 @@ MAX_MEDIA_MB = int(os.getenv("MAX_MEDIA_MB", "45"))
 MAX_SCRIPT = 12000
 MAX_VIDEO_SECONDS = int(os.getenv("MAX_VIDEO_SECONDS", "600"))
 DAILY_VIDEO_LIMIT = max(1, int(os.getenv("DAILY_VIDEO_LIMIT", "2")))
+ADMIN_USER_IDS = {value.strip() for value in os.getenv("ADMIN_USER_IDS", "").split(",") if value.strip().isdigit()}
 DEFAULT_QUALITY = os.getenv("DEFAULT_QUALITY", "720")
 VOICE_MALE = os.getenv("TTS_VOICE_MALE", "fr-FR-HenriNeural")
 VOICE_FEMALE = os.getenv("TTS_VOICE_FEMALE", "fr-FR-DeniseNeural")
@@ -85,6 +86,16 @@ def daily_video_count(uid):
             (int(uid), _usage_date())
         ).fetchone()
     return int(row[0]) if row else 0
+
+def is_admin(uid):
+    return str(uid) in ADMIN_USER_IDS
+
+def has_admin_test_bypass(uid, context):
+    expires_at = context.user_data.get("admin_test_bypass_until", 0)
+    return is_admin(uid) and isinstance(expires_at, (int, float)) and expires_at > time.time()
+
+def daily_limit_reached(uid, context):
+    return daily_video_count(uid) >= DAILY_VIDEO_LIMIT and not has_admin_test_bypass(uid, context)
 
 def record_video_creation(uid):
     with sqlite3.connect(DB) as con:
@@ -237,6 +248,29 @@ async def help_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "Une seule création à la fois pour protéger la mémoire du serveur."
     )
 
+async def show_telegram_id(update, context):
+    await reply(update, f"Ton identifiant Telegram : {update.effective_user.id}\nAjoute cet ID dans ADMIN_USER_IDS sur Bot-Hosting pour activer les tests administrateur.")
+
+async def quota_command(update, context):
+    uid = update.effective_user.id
+    await reply(update, f"📊 Quota du jour : {daily_video_count(uid)}/{DAILY_VIDEO_LIMIT} vidéo(s).")
+
+async def admin_test_video(update, context):
+    uid = update.effective_user.id
+    if not is_admin(uid):
+        await reply(update, "⛔ Commande réservée à l'administrateur.")
+        return
+    s = session(uid)
+    if ACTIVE_JOBS:
+        await reply(update, "⏳ Une création est déjà en cours sur le serveur.")
+        return
+    if not s["photos"] and not s["videos"]:
+        await reply(update, "📸 Envoie d'abord les pages ou la vidéo, puis lance /testvideo.")
+        return
+    context.user_data["admin_test_bypass_until"] = time.time() + 900
+    await reply(update, "🧪 Test administrateur activé pour ce rendu uniquement. Le quota public reste inchangé.")
+    await video_command(update, context)
+
 async def set_script(update, context):
     text = " ".join(context.args).strip()
     s = session(update.effective_user.id)
@@ -256,7 +290,7 @@ async def set_script(update, context):
 
 async def series_request(update, context, request_text, force_continue=False):
     uid = update.effective_user.id
-    if daily_video_count(uid) >= DAILY_VIDEO_LIMIT:
+    if daily_limit_reached(uid, context):
         await reply(update, f"⏳ Limite quotidienne atteinte : {DAILY_VIDEO_LIMIT} vidéos par jour. Reviens demain.")
         return
     if not GEMINI_KEY:
@@ -886,7 +920,7 @@ async def video_command(update, context):
     pending = PHOTO_ANALYSIS_TASKS.pop(update.effective_user.id, None)
     if pending and not pending.done():
         pending.cancel()
-    if daily_video_count(update.effective_user.id) >= DAILY_VIDEO_LIMIT:
+    if daily_limit_reached(update.effective_user.id, context):
         await reply(update, f"⏳ Limite quotidienne atteinte : {DAILY_VIDEO_LIMIT} vidéos par jour. Reviens demain.")
         return
     s = session(update.effective_user.id)
@@ -1190,7 +1224,7 @@ async def run_ffmpeg_with_progress(args, total_seconds, status):
 async def create_video(update, context):
     uid = update.effective_user.id
     s = session(uid)
-    if daily_video_count(uid) >= DAILY_VIDEO_LIMIT:
+    if daily_limit_reached(uid, context):
         await reply(update, f"⏳ Limite quotidienne atteinte : {DAILY_VIDEO_LIMIT} vidéos par jour. Reviens demain.")
         return
     if ACTIVE_JOBS:
@@ -1212,6 +1246,10 @@ async def create_video(update, context):
             + ". Remplace-les par leurs vrais noms dans ✍️ NARRATION, ou reformule sans décrire leur apparence, puis relance la vidéo."
         )
         return
+    admin_test_render = has_admin_test_bypass(uid, context)
+    if admin_test_render:
+        context.user_data.pop("admin_test_bypass_until", None)
+        print("[ADMIN_TEST] Test rendu : quota quotidien non consommé.", flush=True)
     ACTIVE_JOBS.add(uid)
     TTS_UNAVAILABLE.clear()  # Réévaluer les moteurs au début de chaque nouvelle vidéo.
     status = None
@@ -1451,7 +1489,8 @@ async def create_video(update, context):
             flush=True,
         )
         # Count a completed render even if Telegram later has an upload problem.
-        record_video_creation(uid)
+        if not admin_test_render:
+            record_video_creation(uid)
         stage = "enregistrement et envoi de la vidéo"
         final = s["folder"] / output.name
         shutil.copy2(output, final)
@@ -1725,6 +1764,9 @@ async def post_init(app):
         ("start", "Démarrer le bot"),
         ("aide", "Afficher les étapes"),
         ("video", "Créer une vidéo depuis les images envoyées"),
+        ("id", "Afficher ton identifiant Telegram"),
+        ("quota", "Voir le quota vidéo quotidien"),
+        ("testvideo", "Test de rendu réservé à l’administrateur"),
         ("manga", "Créer ou poursuivre un récap manga"),
         ("continue", "Continuer le dernier manga"),
         ("series", "Voir les mangas et leur progression"),
@@ -1769,6 +1811,9 @@ def main():
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler("aide", help_cmd))
     app.add_handler(CommandHandler("video", video_command))
+    app.add_handler(CommandHandler("id", show_telegram_id))
+    app.add_handler(CommandHandler("quota", quota_command))
+    app.add_handler(CommandHandler("testvideo", admin_test_video))
     app.add_handler(CommandHandler("renvoyer", resend_last_video))
     app.add_handler(CommandHandler("reset", reset))
     app.add_handler(CommandHandler("supprimer_session", delete_session))

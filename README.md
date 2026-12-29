@@ -33,7 +33,7 @@ Tu peux aussi lancer `/ia` manuellement. Configure `FREEMODEL_API_KEY` et un mod
 
 ## Commandes
 
-`/start`, `/aide`, `/video`, `/analyse`, `/texte`, `/voix`, `/qualite`, `/musique`, `/animation`, `/manga`, `/continue`, `/series`, `/medias`, `/projets`, `/renvoyer`, `/reset`, `/supprimer_session`, `/promo`.
+`/start`, `/aide`, `/id`, `/quota`, `/testvideo` (administrateur configuré uniquement), `/video`, `/analyse`, `/texte`, `/voix`, `/qualite`, `/musique`, `/animation`, `/manga`, `/continue`, `/series`, `/medias`, `/projets`, `/renvoyer`, `/reset`, `/supprimer_session`, `/promo`.
 
 ## Variables d'environnement
 
@@ -55,6 +55,7 @@ Tu peux aussi lancer `/ia` manuellement. Configure `FREEMODEL_API_KEY` et un mod
 - `TTS_VOICE_FEMALE` : défaut `fr-FR-DeniseNeural`.
 - `DEFAULT_TTS_VOICE` : défaut `female`.
 - `DAILY_VIDEO_LIMIT` : défaut 2 vidéos par utilisateur et par jour.
+- `ADMIN_USER_IDS` : IDs Telegram administrateurs séparés par des virgules. Utiliser `/id` pour récupérer son ID ; laisser vide pour désactiver les commandes administrateur.
 
 Ne mets jamais de token Telegram ni de clé Gemini dans GitHub. Configure-les uniquement dans les variables secrètes de KELVHOST. Si un token a déjà été partagé publiquement ou dans une conversation, révoque-le via BotFather et remplace-le.
 
@@ -149,3 +150,11 @@ Avant le montage, un contrôle de narration bloque les descriptions physiques g�
 En mode budget zéro, Gemini TTS est désactivé par défaut (ENABLE_GEMINI_TTS=false). Le bot essaie ensuite Edge TTS, gTTS puis eSpeak NG hors ligne. Les voix et leur disponibilité dépendent des services accessibles depuis l'hébergement ; gTTS ne garantit pas le genre de voix. Gemini TTS peut être réactivé explicitement si le compte dispose d'un quota adapté.
 
 Les étapes de montage, le format 9:16, la résolution choisie, le mixage audio et le contrôle MP4 existants sont conservés. Aucune clé API supplémentaire n'est requise pour ces nouveaux contrôles.
+
+
+## Quota et test administrateur
+- La limite publique reste de 2 vidéos par utilisateur et par jour.
+- Les contrôles de quota du parcours vidéo, du rendu final et des récapitulatifs de séries sont centralisés.
+- Envoyer `/id`, puis ajouter l'identifiant obtenu dans la variable secrète `ADMIN_USER_IDS` de Bot-Hosting.
+- L'administrateur peut envoyer des images puis lancer `/testvideo` : un seul rendu de test est autorisé pendant 15 minutes, sans consommer le quota quotidien.
+- Le verrou global d'une seule tâche à la fois et les contrôles de qualité restent actifs. Sans `ADMIN_USER_IDS`, `/testvideo` est inaccessible.

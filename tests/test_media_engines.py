@@ -170,5 +170,19 @@ class BotWiringTests(unittest.TestCase):
 
 
 
+class AdminQuotaWiringTests(unittest.TestCase):
+    def test_admin_test_bypass_is_explicit_and_one_render_only(self):
+        source = (Path(__file__).resolve().parents[1] / "bot.py").read_text(encoding="utf-8")
+        self.assertIn('ADMIN_USER_IDS = {value.strip() for value in os.getenv("ADMIN_USER_IDS", "").split(",") if value.strip().isdigit()}', source)
+        self.assertIn("def is_admin(uid):", source)
+        self.assertIn("def has_admin_test_bypass(uid, context):", source)
+        self.assertIn('CommandHandler("testvideo", admin_test_video)', source)
+        self.assertIn('CommandHandler("id", show_telegram_id)', source)
+        self.assertIn("if not admin_test_render:", source)
+
+    def test_public_quota_remains_two_by_default(self):
+        source = (Path(__file__).resolve().parents[1] / "bot.py").read_text(encoding="utf-8")
+        self.assertIn('DAILY_VIDEO_LIMIT = max(1, int(os.getenv("DAILY_VIDEO_LIMIT", "2")))', source)
+        self.assertIn("def daily_limit_reached(uid, context):", source)
 if __name__ == "__main__":
     unittest.main()
