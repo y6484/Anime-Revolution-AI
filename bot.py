@@ -1107,6 +1107,68 @@ def duration(path):
     out = run("ffprobe","-v","error","-show_entries","format=duration","-of","csv=p=0",str(path))
     return float(out.stdout.decode().strip())
 
+
+def _format_eta(seconds):
+    seconds = max(0, int(seconds))
+    minutes, secs = divmod(seconds, 60)
+    return f"{minutes} min {secs:02d} s" if minutes else f"{secs} s"
+
+
+async def run_ffmpeg_with_progress(args, total_seconds, status):
+    """Run FFmpeg and report real encoded-time progress to Telegram."""
+    command = list(args)
+    command[-1:-1] = ["-progress", "pipe:1", "-nostats"]
+    started = time.monotonic()
+    last_update = 0.0
+    last_percent = -5
+    encoded_seconds = 0.0
+    process = await asyncio.create_subprocess_exec(
+        *command, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
+    )
+
+    async def collect_stderr():
+        return await process.stderr.read()
+
+    stderr_task = asyncio.create_task(collect_stderr())
+    try:
+        while True:
+            raw_line = await process.stdout.readline()
+            if not raw_line:
+                break
+            line = raw_line.decode("utf-8", errors="ignore").strip()
+            if line.startswith("out_time_ms="):
+                try:
+                    # FFmpeg progress protocol reports out_time_ms in microseconds.
+                    encoded_seconds = max(0.0, int(line.split("=", 1)[1]) / 1_000_000)
+                except (TypeError, ValueError):
+                    continue
+                percent = min(99, max(0, int(encoded_seconds / max(total_seconds, 0.001) * 100)))
+                now = time.monotonic()
+                if percent >= last_percent + 5 or now - last_update >= 4:
+                    elapsed = now - started
+                    remaining = elapsed / (percent / 100) - elapsed if percent > 0 else 0
+                    filled = min(10, percent // 10)
+                    bar = "█" * filled + "░" * (10 - filled)
+                    eta = f"\n⏱️ Temps restant estimé : {_format_eta(remaining)}" if percent >= 3 else "\n⏱️ Calcul du temps restant…"
+                    try:
+                        await status.edit_text(f"🎥 Export MP4 final…\n[{bar}] {percent}%{eta}")
+                        last_update, last_percent = now, percent
+                    except Exception as status_error:
+                        print(f"[FFMPEG_PROGRESS] Mise à jour Telegram ignorée: {status_error}", flush=True)
+            elif line == "progress=end":
+                break
+        return_code = await process.wait()
+        stderr = await stderr_task
+        return return_code, stderr.decode("utf-8", errors="ignore"), encoded_seconds
+    finally:
+        if process.returncode is None:
+            process.kill()
+            await process.wait()
+        if not stderr_task.done():
+            stderr_task.cancel()
+            await asyncio.gather(stderr_task, return_exceptions=True)
+
+
 async def create_video(update, context):
     uid = update.effective_user.id
     s = session(uid)
@@ -1301,11 +1363,11 @@ async def create_video(update, context):
         args += ["-filter_complex",audio_mix,"-map","0:v","-map","[a]"]
         # Les clips couvrent déjà la durée de la narration : éviter tpad, inutile et coûteux en ressources.
         args += ["-vf", subtitle_filter, "-t", f"{voice_seconds:.3f}", "-r", "30", "-shortest", "-c:v", "libx264", "-threads", "1", "-preset", "ultrafast", "-x264-params", "threads=1:lookahead-threads=0:sync-lookahead=0:bframes=0:ref=1:rc-lookahead=0", "-crf", "30", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "96k", "-movflags", "+faststart", str(output)]
-        await status.edit_text("🎥 Export MP4 final en cours… Cette étape peut prendre du temps sur le serveur.")
-        p = await asyncio.create_subprocess_exec(*args,stdout=asyncio.subprocess.DEVNULL,stderr=asyncio.subprocess.PIPE)
-        _, err = await p.communicate()
-        if p.returncode:
-            details = err.decode(errors="ignore")
+        await status.edit_text("🎥 Export MP4 final…\n[░░░░░░░░░░] 0%\n⏱️ Calcul du temps restant…")
+        final_returncode, details, encoded_seconds = await run_ffmpeg_with_progress(
+            args, voice_seconds, status
+        )
+        if final_returncode:
             lowered = details.lower()
             audio_graph_failed = any(marker in lowered for marker in (
                 "sidechaincompress", "stream specifier", "matches no streams",
@@ -1316,16 +1378,14 @@ async def create_video(update, context):
                 fallback_mix = audio_engine.build_audio_filter(voice_seconds, sidechain=False)
                 fallback_args = list(args)
                 fallback_args[fallback_args.index(audio_mix)] = fallback_mix
-                retry = await asyncio.create_subprocess_exec(
-                    *fallback_args, stdout=asyncio.subprocess.DEVNULL,
-                    stderr=asyncio.subprocess.PIPE
+                retry_code, retry_details, encoded_seconds = await run_ffmpeg_with_progress(
+                    fallback_args, voice_seconds, status
                 )
-                _, retry_err = await retry.communicate()
-                if retry.returncode:
-                    details = retry_err.decode(errors="ignore")
+                if retry_code:
+                    details = retry_details
                     print("[FFMPEG_FINAL_ERROR] " + details[-6000:], flush=True)
                     raise RuntimeError(
-                        f"FFmpeg final + mixage de secours (code {retry.returncode}) : "
+                        f"FFmpeg final + mixage de secours (code {retry_code}) : "
                         + (details[-2200:].strip() or "aucun détail FFmpeg")
                     )
                 print("[FFMPEG_FINAL] Export de secours réussi avec voix + musique.", flush=True)
@@ -1335,6 +1395,7 @@ async def create_video(update, context):
                 reason = " — processus tué (SIGKILL), possible limite mémoire/ressources de l'hébergeur" if p.returncode == -9 else ""
                 raise RuntimeError(f"FFmpeg final (code {p.returncode}){reason} : " + (excerpt[-1500:] or "aucun détail FFmpeg"))
         stage = "contrôle qualité du MP4 final"
+        await status.edit_text("🎥 Export FFmpeg terminé : 100%\n🔎 Vérification du MP4…")
         quality = await engine.validate_output(output, expected_duration=voice_seconds)
         print(
             f"[STUDIO_QC] MP4 validé : {quality['width']}x{quality['height']} "
