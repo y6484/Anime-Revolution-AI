@@ -254,21 +254,37 @@ def main():
         infos = c.user_data["infos"]
         c.user_data.clear()
         await q.message.reply_text(f"⏳ Création avec {len(pages)} images... ça peut être long.")
+        succes = False
         try:
             async with verrou:
                 video = await creer([p for _, p in sorted(pages)], infos, d)
             with open(video, "rb") as f:
                 await q.message.reply_video(f, width=W, height=H, supports_streaming=True,
                     reply_markup=menu, read_timeout=600, write_timeout=600)
+            succes = True
+            # Garder la vidéo et ses fichiers de travail sur le serveur pendant 2 heures.
+            asyncio.create_task(supprimer_apres_deux_heures(d))
         except Exception as e:
             print("ERREUR:", repr(e))
             await q.message.reply_text(f"❌ {str(e)[:300]}", reply_markup=menu)
         finally:
-            shutil.rmtree(d, ignore_errors=True)
+            if not succes:
+                shutil.rmtree(d, ignore_errors=True)
 
     def vider(c):
         if c.user_data.get("dir"): shutil.rmtree(c.user_data["dir"], ignore_errors=True)
         c.user_data.clear()
+
+    async def supprimer_apres_deux_heures(dossier):
+        """Conserve le rendu sur le serveur pendant 2 h, puis supprime tout le dossier."""
+        try:
+            await asyncio.sleep(2 * 60 * 60)
+            shutil.rmtree(dossier, ignore_errors=True)
+            print(f"NETTOYAGE: dossier temporaire supprimé après 2 h: {dossier}", flush=True)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            print("ERREUR NETTOYAGE:", repr(exc), flush=True)
 
     async def image(u, c):
         if not ok(u): return
