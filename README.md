@@ -55,7 +55,7 @@ Tu peux aussi lancer `/ia` manuellement. Configure `FREEMODEL_API_KEY` et un mod
 - `TTS_VOICE_FEMALE` : défaut `fr-FR-DeniseNeural`.
 - `DEFAULT_TTS_VOICE` : défaut `female`.
 - `DAILY_VIDEO_LIMIT` : défaut 2 vidéos par utilisateur et par jour.
-- `ADMIN_USER_IDS` : IDs Telegram administrateurs séparés par des virgules. Utiliser `/id` pour récupérer son ID ; laisser vide pour désactiver les commandes administrateur.
+- `ADMIN_USER_IDS` : IDs Telegram d'administrateurs supplémentaires, séparés par des virgules. Le propriétaire du projet conserve l'accès administrateur par défaut ; utiliser `/id` pour récupérer l'ID d'un autre administrateur.
 
 Ne mets jamais de token Telegram ni de clé Gemini dans GitHub. Configure-les uniquement dans les variables secrètes de KELVHOST. Si un token a déjà été partagé publiquement ou dans une conversation, révoque-le via BotFather et remplace-le.
 
