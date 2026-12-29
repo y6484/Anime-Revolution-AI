@@ -2,7 +2,7 @@ import os, re, json, asyncio, subprocess, tempfile, shutil, threading, io
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from PIL import Image
 
-W, H, FPS = 1080, 1920, 30
+W, H, FPS = 720, 1280, 30
 MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
 VOICE = os.getenv("VOICE", "fr-FR-HenriNeural")   # voix d'homme
 
@@ -69,17 +69,36 @@ def cadre(img, focus, z):
     return resized.crop((left, top, left + W, top + H))
 
 async def voix(texte, mp3):
-    """Voix + temps exact de chaque mot (pour la synchro)."""
+    """Essaie Edge TTS, puis gTTS si Edge échoue ou ne fournit pas les marqueurs."""
     import edge_tts
     mots = []
-    com = edge_tts.Communicate(texte, VOICE, rate="+10%", boundary="WordBoundary")
-    with open(mp3, "wb") as f:
-        async for c in com.stream():
-            if c["type"] == "audio":
-                f.write(c["data"])
-            elif c["type"] == "WordBoundary":
-                mots.append((c["offset"]/1e7, (c["offset"]+c["duration"])/1e7, c["text"]))
-    return mots
+    try:
+        com = edge_tts.Communicate(texte, VOICE, rate="+5%", boundary="WordBoundary")
+        with open(mp3, "wb") as f:
+            async for c in com.stream():
+                if c["type"] == "audio":
+                    f.write(c["data"])
+                elif c["type"] == "WordBoundary":
+                    mots.append((c["offset"]/1e7, (c["offset"]+c["duration"])/1e7, c["text"]))
+        if mots and os.path.getsize(mp3) > 1000:
+            return mots
+    except Exception as exc:
+        print("Edge TTS indisponible, secours gTTS :", repr(exc))
+    from gtts import gTTS
+    await asyncio.to_thread(gTTS(text=texte, lang="fr").save, mp3)
+    duree_audio = duree(mp3)
+    tokens = texte.split()
+    if not tokens:
+        return []
+    poids = [max(1, len(t)) for t in tokens]
+    total = sum(poids)
+    curseur = 0.0
+    resultat = []
+    for mot, poids_mot in zip(tokens, poids):
+        fin = curseur + duree_audio * poids_mot / total
+        resultat.append((curseur, fin, mot))
+        curseur = fin
+    return resultat
 
 def ts(t):
     c = int(round(t*100))
@@ -89,12 +108,12 @@ def ass(mots, path):
     """Gros sous-titres : 3 mots, le mot prononcé en jaune."""
     out = """[Script Info]
 ScriptType: v4.00+
-PlayResX: 1080
-PlayResY: 1920
+PlayResX: 720
+PlayResY: 1280
 
 [V4+ Styles]
 Format: Name,Fontname,Fontsize,PrimaryColour,OutlineColour,BackColour,Bold,BorderStyle,Outline,Shadow,Alignment,MarginL,MarginR,MarginV
-Style: S,DejaVu Sans,92,&H00FFFFFF,&H00000000,&H80000000,-1,1,8,3,2,50,50,520
+Style: S,DejaVu Sans,54,&H00FFFFFF,&H00000000,&H80000000,-1,1,5,2,2,35,35,300
 
 [Events]
 Format: Layer,Start,End,Style,Text
@@ -146,6 +165,7 @@ def assembler(clips, d):
 
 async def creer(pages, infos, d):
     clips, histoire = [], ""
+    derniere_image, dernier_focus = None, (W / 2, H / 2)
     for path in pages:
         try:
             page = Image.open(path).convert("RGB")
@@ -167,9 +187,15 @@ async def creer(pages, infos, d):
             mots = await voix(texte, mp3)
             img, focus = preparer(page, case)
             clips.append(await asyncio.to_thread(clip, img, focus, mp3, mots, n, d))
+            derniere_image, dernier_focus = img.copy(), focus
             histoire += " " + texte
     if not clips:
         raise RuntimeError("Aucune case trouvée dans ces images.")
+    # Signature Mini Storm ajoutée à la fin de chaque récap.
+    cta = "Abonne-toi pour la suite sur Mini Storm."
+    mp3 = f"{d}/mini_storm.mp3"
+    mots = await voix(cta, mp3)
+    clips.append(await asyncio.to_thread(clip, derniere_image, dernier_focus, mp3, mots, len(clips), d))
     return await asyncio.to_thread(assembler, clips, d)
 
 # ---------- Telegram ----------
@@ -177,14 +203,20 @@ def main():
     from telegram import Update, InlineKeyboardButton as B, InlineKeyboardMarkup as K
     from telegram.ext import (Application, CommandHandler, CallbackQueryHandler,
                               MessageHandler, filters)
-    owner = os.getenv("OWNER_ID")
+    # Accès privé : seul le propriétaire autorisé peut utiliser le bot.
+    owner = os.getenv("OWNER_ID", "6597636223").strip()
     verrou = asyncio.Lock()
-    def ok(u): return not owner or str(u.effective_user.id) == owner
+    def ok(u):
+        utilisateur = getattr(u, "effective_user", None)
+        return bool(owner) and utilisateur is not None and str(utilisateur.id) == owner
     menu = K([[B("🎬 Créer une vidéo", callback_data="new")]])
     fin = K([[B("✅ Terminé, créer la vidéo", callback_data="go")]])
 
     async def start(u: Update, c):
-        if ok(u): await u.message.reply_text("Salut Empereur tech 👑", reply_markup=menu)
+        if not ok(u):
+            await u.message.reply_text("⛔ Accès privé : ce bot est réservé à son propriétaire.")
+            return
+        await u.message.reply_text("Bienvenue dans ANIME RÉVOLUTION AI 👑", reply_markup=menu)
 
     async def bouton(u, c):
         q = u.callback_query
@@ -247,7 +279,7 @@ def main():
 
     app = Application.builder().token(os.environ["TELEGRAM_TOKEN"]).concurrent_updates(False).build()
     app.add_handler(CommandHandler("start", start))
-    app.add_handler(CallbackQueryHandler(bouton, block=False))
+    app.add_handler(CallbackQueryHandler(bouton))
     app.add_handler(MessageHandler(filters.PHOTO | filters.Document.IMAGE, image))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, texte))
 
