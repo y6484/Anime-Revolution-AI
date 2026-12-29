@@ -1144,22 +1144,22 @@ def with_call_to_action(script):
     """Append the exact Mini Storm subscription outro once, for voice and subtitles."""
     narration = (script or "").strip()
     outro = "Abonne-toi pour la suite sur Mini Storm."
-    if re.search(r"\\babonne-toi pour la suite sur mini storm[.!]?\\s*$", narration, re.IGNORECASE):
+    if re.search(r"\babonne-toi pour la suite sur mini storm[.!]?\s*$", narration, re.IGNORECASE):
         return narration
     # Replace any previous channel outro, including older Mini Storm wording.
     narration = re.sub(
-        r"(?:\\n\\s*){1,2}Abonne[- ]toi\\b[^\\n]*$",
+        r"(?:\n\s*){1,2}Abonne[- ]toi\b[^\n]*$",
         "",
         narration,
         flags=re.IGNORECASE,
     ).strip()
     narration = re.sub(
-        r"\\s+Abonne[- ]toi\\b[^.!?\\n]*(?:[.!?])?\\s*$",
+        r"\s+Abonne[- ]toi\b[^.!?\n]*(?:[.!?])?\s*$",
         "",
         narration,
         flags=re.IGNORECASE,
     ).strip()
-    return (narration + "\\n\\n" + outro).strip()
+    return (narration + "\n\n" + outro).strip()
 
 def duration(path):
     out = run("ffprobe","-v","error","-show_entries","format=duration","-of","csv=p=0",str(path))
