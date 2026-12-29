@@ -108,7 +108,7 @@ def session(uid):
             "music": music_file if music_file.is_file() else None,
             "script": script_file.read_text(encoding="utf-8") if script_file.is_file() else "",
             "analysis_version": 0,
-            "voice": os.getenv("DEFAULT_TTS_VOICE", "female").lower(), "quality": DEFAULT_QUALITY,
+            "voice": "female", "quality": DEFAULT_QUALITY,
             "edit": {"brightness": 0, "contrast": 1, "saturation": 1}
         }
     return SESSIONS[uid]
@@ -560,8 +560,8 @@ async def music_menu(update, context):
 
 async def voice_menu(update, context):
     s = session(update.effective_user.id)
-    s["voice"] = "female" if s["voice"] == "male" else "male"
-    await reply(update, f"🎙️ Voix sélectionnée : {'féminine' if s['voice']=='female' else 'masculine'}. Utilise /voix pour basculer.")
+    s["voice"] = "female"
+    await reply(update, "🎙️ Voix féminine française activée : fr-FR-DeniseNeural.")
 
 async def quality_menu(update, context):
     s = session(update.effective_user.id)
@@ -776,7 +776,7 @@ ScaledBorderAndShadow: yes
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Default,DejaVu Sans,34,&H00FFFFFF,&H0000D7FF,&H00101010,&HA0000000,-1,0,0,0,100,100,0,0,1,3,2,2,42,42,92,1
+Style: Default,DejaVu Sans,34,&H0000D7FF,&H0000D7FF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,3,1,2,42,42,250,1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
@@ -818,7 +818,7 @@ ScaledBorderAndShadow: yes
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Default,DejaVu Sans,38,&H00FFFFFF,&H0000D7FF,&H00101010,&HA0000000,-1,0,0,0,100,100,0,0,1,4,2,2,42,42,92,1
+Style: Default,DejaVu Sans,38,&H0000D7FF,&H0000D7FF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,4,1,2,42,42,250,1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
@@ -1331,6 +1331,8 @@ async def create_video(update, context):
         else:
             make_ass(spoken_script, voice_seconds, subtitle_file)
         subtitle_filter = "ass=" + str(subtitle_file).replace("\\", "/").replace(":", "\\:")
+        # Creator mark inspired by the reference video.
+        subtitle_filter += ",drawtext=font='DejaVu Sans':text='MINI STORM':fontcolor=white:fontsize=27:borderw=3:bordercolor=black:shadowcolor=black@0.65:shadowx=2:shadowy=2:x=24:y=h-112"
         # Une musique importée par l'utilisateur reste prioritaire.
         # Sinon, le moteur compose une piste originale selon l'ambiance du récit.
         if s["music"] and Path(s["music"]).is_file():
@@ -1437,7 +1439,7 @@ async def create_video(update, context):
             with final.open("rb") as video_file:
                 await update.effective_message.reply_video(
                     video_file, supports_streaming=True,
-                    caption="🎬 Anime Révolution AI V5" + (
+                    caption="🎬 Mini Storm" + (
                         f" — {len(rejected_media)} média(s) illisible(s) ignoré(s)"
                         if rejected_media else ""
                     ),
