@@ -204,7 +204,7 @@ def main():
     from telegram.ext import (Application, CommandHandler, CallbackQueryHandler,
                               MessageHandler, filters)
     # Accès privé : seul le propriétaire autorisé peut utiliser le bot.
-    owner = os.getenv("OWNER_ID", "6597636223").strip()
+    owner = "6597636223"  # identifiant Telegram du propriétaire, verrouillé dans le code
     verrou = asyncio.Lock()
     def ok(u):
         utilisateur = getattr(u, "effective_user", None)
