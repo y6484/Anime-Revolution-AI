@@ -11,6 +11,7 @@ from PIL import Image
 import music_engine
 import audio_engine
 import scene_motion
+import studio_quality
 from video_engine import VideoEngine
 
 
@@ -50,6 +51,16 @@ class MediaEngineTests(unittest.TestCase):
         self.assertNotIn("random", video_filter.lower())
         self.assertIn("threads=1", joined)
         self.assertIn("-frames:v", command)
+
+    def test_narration_quality_flags_appearance_labels(self):
+        self.assertEqual(
+            studio_quality.find_appearance_labels("Le garçon aux cheveux noirs attaque."),
+            ["le garcon aux cheveux noirs"],
+        )
+        self.assertEqual(
+            studio_quality.find_appearance_labels("Boruto attaque son adversaire."),
+            [],
+        )
 
     def test_scene_motion_uses_story_cues_without_randomness(self):
         self.assertEqual(scene_motion.choose_motion("Un long silence s'installe."), "hold")
@@ -145,6 +156,9 @@ class BotWiringTests(unittest.TestCase):
         self.assertIn("motion_hint=narration_segments[i]", source)
         self.assertIn('"voice": "female"', source)
         self.assertIn('s["voice"] = "female"', source)
+        self.assertIn('GEMINI_TTS_ENABLED', source)
+        self.assertIn('ENABLE_GEMINI_TTS', source)
+        self.assertIn('studio_quality.find_appearance_labels', source)
         self.assertIn('gTTS français (genre non garanti)', source)
         self.assertIn('voix française disponible, genre féminin non garanti', source)
         self.assertIn('le garçon aux cheveux noirs', source)
