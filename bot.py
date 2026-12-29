@@ -1096,10 +1096,15 @@ def with_call_to_action(script):
     narration = (script or "").strip()
     outro = "Abonne-toi à Mini Storm pour découvrir la suite !"
     ending = narration[-220:].casefold()
-    if re.search(r"\babonne[- ]toi\b", ending) and (
-        "mini storm" in ending or "la suite" in ending or "prochaine vidéo" in ending
-    ):
+    if "mini storm" in ending and re.search(r"\babonne[- ]toi\b", ending):
         return narration
+    # Replace an older channel outro instead of keeping the former page name.
+    narration = re.sub(
+        r"(?:\n\s*){1,2}Abonne[- ]toi\b[^\n]*$",
+        "",
+        narration,
+        flags=re.IGNORECASE,
+    ).strip()
     return (narration + "\n\n" + outro).strip()
 
 
