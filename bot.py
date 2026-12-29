@@ -1317,7 +1317,7 @@ async def create_video(update, context):
             if src.suffix.lower() in {".mp4",".mov",".mkv",".webm"}:
                 cmd = engine.video_command(src, per, clip)
             else:
-                cmd = engine.image_command(src, i, per, clip)
+                cmd = engine.image_command(src, i, per, clip, motion_hint=narration_segments[i])
             await engine.run(cmd, f"média {i+1}/{len(media)}")
             clips.append(clip)
             await status.edit_text(f"🎞️ Montage : {i+1}/{len(media)} éléments traités…")
