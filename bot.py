@@ -1092,12 +1092,12 @@ def split_narration_for_media(script, count):
 
 
 def with_call_to_action(script):
-    """Append the channel subscription outro once, so voice and subtitles both include it."""
+    """Append the Mini Storm subscription outro once, for voice and subtitles."""
     narration = (script or "").strip()
-    outro = "Abonne-toi à Anime Révolution pour découvrir la suite dans la prochaine vidéo !"
-    ending = narration[-180:].casefold()
+    outro = "Abonne-toi à Mini Storm pour découvrir la suite !"
+    ending = narration[-220:].casefold()
     if re.search(r"\babonne[- ]toi\b", ending) and (
-        "anime révolution" in ending or "la suite" in ending or "prochaine vidéo" in ending
+        "mini storm" in ending or "la suite" in ending or "prochaine vidéo" in ending
     ):
         return narration
     return (narration + "\n\n" + outro).strip()
