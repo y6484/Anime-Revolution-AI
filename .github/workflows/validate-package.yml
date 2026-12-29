@@ -31,11 +31,19 @@ jobs:
       - name: Package deployment files
         run: |
           mkdir -p dist
-          cp bot.py audio_engine.py freemodel_client.py music_engine.py animation_engine.py promo_engine.py supabase_backend.py series_engine.py video_engine.py requirements.txt Dockerfile README.md SUPABASE_SETUP.md dist/
+          cp bot.py audio_engine.py freemodel_client.py music_engine.py animation_engine.py promo_engine.py supabase_backend.py series_engine.py video_engine.py scene_motion.py studio_quality.py requirements.txt Dockerfile README.md SUPABASE_SETUP.md dist/
+          cp -r catalogue dist/catalogue
           cat > dist/.env.example <<'EOF'
           TELEGRAM_BOT_TOKEN=
+          TELEGRAM_TOKEN=
+          BOT_TOKEN=
           GEMINI_API_KEY=
+          FREEMODEL_API_KEY=
+          FREEMODEL_BASE_URL=https://freemodel.in/v1
+          FREEMODEL_VISION_MODEL=
           GEMINI_MODEL=gemini-3.5-flash-lite
+          GEMINI_IMAGE_MODEL=gemini-3.1-flash-image
+          ENABLE_GEMINI_TTS=false
           DATA_DIR=/app/data
           SUPABASE_URL=
           SUPABASE_SERVICE_ROLE_KEY=
@@ -45,6 +53,9 @@ jobs:
           MAX_MEDIA_MB=45
           DEFAULT_QUALITY=720
           MAX_VIDEO_SECONDS=600
+          AUTO_ANALYSIS_DELAY=5
+          ENABLE_GEMINI_TTS=false
+          ADMIN_USER_IDS=
           TTS_VOICE_MALE=fr-FR-HenriNeural
           TTS_VOICE_FEMALE=fr-FR-DeniseNeural
           DEFAULT_TTS_VOICE=female
@@ -54,7 +65,7 @@ jobs:
           cd ..
           python - <<'PY'
           import zipfile
-          required = {"bot.py", "audio_engine.py", "freemodel_client.py", "music_engine.py", "animation_engine.py", "promo_engine.py", "supabase_backend.py", "series_engine.py", "video_engine.py", "requirements.txt", "Dockerfile", "README.md", "SUPABASE_SETUP.md", ".env.example"}
+          required = {"bot.py", "audio_engine.py", "freemodel_client.py", "music_engine.py", "animation_engine.py", "promo_engine.py", "supabase_backend.py", "series_engine.py", "video_engine.py", "scene_motion.py", "studio_quality.py", "catalogue/__init__.py", "catalogue/service.py", "requirements.txt", "Dockerfile", "README.md", "SUPABASE_SETUP.md", ".env.example"}
           with zipfile.ZipFile("Anime-Revolution-AI-KELVHOST.zip") as archive:
               missing = required - set(archive.namelist())
           if missing:
