@@ -1018,18 +1018,22 @@ async def make_voice(text, output, voice):
     finally:
         edge_path.unlink(missing_ok=True)
 
-    # 3) gTTS: a second web fallback, also independent from Gemini.
-    gtts_path = output.with_name(output.stem + ".gtts.mp3")
-    try:
-        from gtts import gTTS
-        await asyncio.to_thread(gTTS(text=narration, lang="fr", slow=False).save, str(gtts_path))
-        await convert_mp3(gtts_path, "gTTS français")
-        return
-    except Exception as exc:
-        failures.append("gTTS: " + str(exc)[:180])
-        print(f"[TTS] gTTS indisponible: {str(exc)[:180]}", flush=True)
-    finally:
-        gtts_path.unlink(missing_ok=True)
+    # 3) gTTS has no reliable gender selector. Skip it for female narration
+    # rather than silently returning to the masculine-sounding default voice.
+    if voice != "female":
+        gtts_path = output.with_name(output.stem + ".gtts.mp3")
+        try:
+            from gtts import gTTS
+            await asyncio.to_thread(gTTS(text=narration, lang="fr", slow=False).save, str(gtts_path))
+            await convert_mp3(gtts_path, "gTTS français")
+            return
+        except Exception as exc:
+            failures.append("gTTS: " + str(exc)[:180])
+            print(f"[TTS] gTTS indisponible: {str(exc)[:180]}", flush=True)
+        finally:
+            gtts_path.unlink(missing_ok=True)
+    else:
+        print("[TTS] gTTS ignoré : le genre féminin n'est pas garanti.", flush=True)
 
     # 4) Offline fallback: works without internet or API quota.
     try:
