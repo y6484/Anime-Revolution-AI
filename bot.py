@@ -198,6 +198,23 @@ async def creer(pages, infos, d):
     clips.append(await asyncio.to_thread(clip, derniere_image, dernier_focus, mp3, mots, len(clips), d))
     return await asyncio.to_thread(assembler, clips, d)
 
+# ---------- Diagnostic des variables d'environnement ----------
+def detecter_environnement():
+    """Affiche les noms et la présence des variables, jamais leurs valeurs."""
+    candidats = {
+        "TOKEN TELEGRAM": ("TELEGRAM_TOKEN", "BOT_TOKEN"),
+        "CLE GEMINI": ("GEMINI_API_KEY", "GOOGLE_API_KEY"),
+    }
+    print("\\n========== DIAGNOSTIC ENVIRONNEMENT ==========", flush=True)
+    for categorie, noms in candidats.items():
+        trouve = next((nom for nom in noms if os.getenv(nom, "").strip()), None)
+        print(f"{categorie}: " + (f"PRESENT ({trouve})" if trouve else "ABSENT"), flush=True)
+        for nom in noms:
+            print(f"  - {nom}: {'PRESENT' if os.getenv(nom, '').strip() else 'ABSENT'}", flush=True)
+    print("=============================================\\n", flush=True)
+    return os.getenv("TELEGRAM_TOKEN", "").strip() or os.getenv("BOT_TOKEN", "").strip()
+
+
 # ---------- Telegram ----------
 def main():
     from telegram import Update, InlineKeyboardButton as B, InlineKeyboardMarkup as K
@@ -277,7 +294,13 @@ def main():
             c.user_data["infos"] += u.message.text + "\n"
             await u.message.reply_text("✅ Noms notés", reply_markup=fin)
 
-    app = Application.builder().token(os.environ["TELEGRAM_TOKEN"]).concurrent_updates(False).build()
+    token_telegram = detecter_environnement()
+    if not token_telegram:
+        raise RuntimeError(
+            "TOKEN TELEGRAM ABSENT : ajoute TELEGRAM_TOKEN (ou BOT_TOKEN) "
+            "dans les variables d'environnement de Bot-Hosting."
+        )
+    app = Application.builder().token(token_telegram).concurrent_updates(False).build()
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CallbackQueryHandler(bouton))
     app.add_handler(MessageHandler(filters.PHOTO | filters.Document.IMAGE, image))
