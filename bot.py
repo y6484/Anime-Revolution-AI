@@ -132,22 +132,53 @@ def duree(f):
                  "format=duration", "-of", "csv=p=0", f]))
 
 def clip(img, focus, mp3, mots, n, d):
-    """Un clip = une case + sa phrase : l'image dure exactement autant que la voix."""
-    ass(mots, f"{d}/{n}.ass")
+    """Un clip = une case + sa phrase; diagnostic propre si FFmpeg s'arrête."""
+    ass_path = f"{d}/{n}.ass"
+    ass(mots, ass_path)
     frames = int((duree(mp3) + 0.15) * FPS) + 1
     out = f"{d}/{n}.mp4"
-    p = subprocess.Popen(["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24",
-        "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-", "-i", mp3, "-vf", f"ass={d}/{n}.ass",
-        "-af", "apad", "-c:v", "libx264", "-preset", "veryfast", "-crf", "27", "-maxrate", "2M",
-        "-bufsize", "4M", "-pix_fmt", "yuv420p", "-c:a", "aac", "-ar", "44100", "-t",
-        str(frames/FPS), out], stdin=subprocess.PIPE)
-    for i in range(frames):
-        k = i / max(1, frames-1)
-        z = 1.0 + 0.14*k if n % 2 == 0 else 1.14 - 0.14*k
-        p.stdin.write(cadre(img, focus, z).tobytes())
-    p.stdin.close()
-    if p.wait():
-        raise RuntimeError("Erreur ffmpeg")
+
+    # Le fichier temporaire évite de perdre le vrai message d'erreur de FFmpeg.
+    with tempfile.TemporaryFile(mode="w+b") as journal:
+        p = subprocess.Popen([
+            "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+            "-filter_threads", "1",
+            "-f", "rawvideo", "-pix_fmt", "rgb24",
+            "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-",
+            "-i", mp3, "-vf", f"ass={ass_path}",
+            "-af", "apad", "-c:v", "libx264", "-preset", "ultrafast",
+            "-threads", "1", "-crf", "28", "-maxrate", "1500k",
+            "-bufsize", "3M", "-pix_fmt", "yuv420p", "-c:a", "aac",
+            "-threads:a", "1", "-ar", "44100", "-t", str(frames/FPS), out
+        ], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=journal)
+
+        erreur_ecriture = None
+        try:
+            for i in range(frames):
+                k = i / max(1, frames-1)
+                z = 1.0 + 0.14*k if n % 2 == 0 else 1.14 - 0.14*k
+                frame = cadre(img, focus, z)
+                p.stdin.write(frame.tobytes())
+        except (BrokenPipeError, OSError) as exc:
+            erreur_ecriture = exc
+        finally:
+            try:
+                if p.stdin and not p.stdin.closed:
+                    p.stdin.close()
+            except OSError as exc:
+                if erreur_ecriture is None:
+                    erreur_ecriture = exc
+
+        code = p.wait()
+        journal.seek(0)
+        details = journal.read().decode("utf-8", errors="replace").strip()
+
+    if code != 0 or not os.path.exists(out) or os.path.getsize(out) == 0:
+        raison = details[-1200:] if details else "FFmpeg s'est arrêté sans fournir de détail."
+        if erreur_ecriture:
+            raison = f"Flux fermé ({erreur_ecriture}). " + raison
+        raise RuntimeError(f"Échec FFmpeg sur le clip {n} (code {code}) : {raison}")
+
     return out
 
 def assembler(clips, d):
