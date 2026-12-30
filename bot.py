@@ -159,7 +159,7 @@ def duree(f):
     return float(subprocess.check_output(["ffprobe", "-v", "error", "-show_entries",
                  "format=duration", "-of", "csv=p=0", f]))
 
-def clip(img, focus, mp3, mots, n, d):
+def clip(img, focus, mp3, mots, n, d, progress_callback=None):
     """Un clip = une case + sa phrase : l'image dure exactement autant que la voix."""
     ass(mots, f"{d}/{n}.ass")
     frames = int((duree(mp3) + 0.15) * FPS) + 1
@@ -182,6 +182,8 @@ def clip(img, focus, mp3, mots, n, d):
                 # memoryview évite de dupliquer chaque image en bytes avant l'envoi à FFmpeg.
                 p.stdin.write(memoryview(frame))
                 del frame
+                if progress_callback and (i == frames - 1 or i % max(1, frames // 20) == 0):
+                    progress_callback(i + 1, frames)
         except BrokenPipeError as exc:
             pipe_error = exc
         finally:
@@ -245,7 +247,19 @@ async def creer(pages, infos, d, progression=None):
             img, focus = preparer(page, case)
             if progression:
                 await progression(int(avancement_case + 2), f"Montage vidéo — case {case_index+1}/{len(cases)}")
-            clips.append(await asyncio.to_thread(clip, img, focus, mp3, mots, n, d))
+            debut_rendu = int(avancement_case + 2)
+            fin_rendu = int(debut_page + 5 + 70 * ((case_index + 1) / total_cases))
+            boucle = asyncio.get_running_loop()
+            dernier_rendu_pct = [-1]
+            def signaler_rendu(fait, total):
+                pct = debut_rendu + int((fin_rendu - debut_rendu) * fait / max(1, total))
+                if pct != dernier_rendu_pct[0] and (pct - dernier_rendu_pct[0] >= 2 or fait >= total):
+                    dernier_rendu_pct[0] = pct
+                    asyncio.run_coroutine_threadsafe(
+                        progression(pct, f"🎞️ Encodage FFmpeg — case {case_index+1}/{len(cases)}"),
+                        boucle
+                    )
+            clips.append(await asyncio.to_thread(clip, img, focus, mp3, mots, n, d, signaler_rendu))
             histoire += " " + texte
             del img, focus, mots, texte, case
             gc.collect()
@@ -340,7 +354,15 @@ def main():
             return
         infos = c.user_data["infos"]
         c.user_data.clear()
-        progression_msg = await q.message.reply_text("⏳ CHARGEMENT... 1%\n[░░░░░░░░░░░░░░░░░░░░]\nPréparation du rendu...")
+        progression_msg = await q.message.reply_text(
+            "╭━━━━━━━━━━━━━━━━━━━━╮\n"
+            "┃ 👑 ANIME RÉVOLUTION AI\n"
+            "┃ 🎬 STUDIO DE RENDU\n"
+            "╰━━━━━━━━━━━━━━━━━━━━╯\n"
+            "⏳ DÉMARRAGE — 1%\n"
+            "▱▱▱▱▱▱▱▱▱▱\n"
+            "⚙️ Préparation du moteur vidéo..."
+        )
         dernier_pct = -1
         async def progression(pct, phase):
             nonlocal dernier_pct
@@ -352,7 +374,13 @@ def main():
             barre = "█" * remplis + "░" * (20-remplis)
             try:
                 await progression_msg.edit_text(
-                    f"⏳ CHARGEMENT... {pct}%\n[{barre}]\n{phase}"
+                    "╭━━━━━━━━━━━━━━━━━━━━╮\n"
+                    "┃ 👑 ANIME RÉVOLUTION AI\n"
+                    "┃ 🎬 STUDIO DE RENDU\n"
+                    "╰━━━━━━━━━━━━━━━━━━━━╯\n"
+                    f"⚡ PROGRESSION — {pct}%\n"
+                    f"{barre}\n"
+                    f"🔄 {phase}"
                 )
             except Exception as exc:
                 print("PROGRESSION TELEGRAM:", repr(exc), flush=True)
@@ -368,7 +396,14 @@ def main():
             succes = True
             barre = "█" * 20
             try:
-                await progression_msg.edit_text(f"✅ CHARGEMENT TERMINÉ — 100%\n[{barre}]\n🎬 Vidéo envoyée avec succès !")
+                await progression_msg.edit_text(
+                    "╭━━━━━━━━━━━━━━━━━━━━╮\n"
+                    "┃ 👑 ANIME RÉVOLUTION AI\n"
+                    "┃ ✅ RENDU TERMINÉ\n"
+                    "╰━━━━━━━━━━━━━━━━━━━━╯\n"
+                    f"⚡ PROGRESSION — 100%\n{barre}\n"
+                    "🎬 Vidéo envoyée avec succès sur Telegram !"
+                )
             except Exception as exc:
                 print("PROGRESSION FINALE TELEGRAM:", repr(exc), flush=True)
             # Garder la vidéo et ses fichiers de travail sur le serveur pendant 2 heures.
