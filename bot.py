@@ -286,7 +286,7 @@ async def creer(pages, infos, d, progression=None):
 
 # ---------- Telegram ----------
 def main():
-    from telegram import Update, InlineKeyboardButton as B, InlineKeyboardMarkup as K, ReplyKeyboardRemove
+    from telegram import Update, InlineKeyboardButton as B, InlineKeyboardMarkup as K, ReplyKeyboardRemove, BotCommand
     from telegram.ext import (Application, CommandHandler, CallbackQueryHandler,
                               MessageHandler, filters)
     owner = os.getenv("OWNER_ID")
@@ -314,6 +314,19 @@ def main():
                 "🎙️ Ajoute les noms des personnages pour une narration précise.\\n"
                 "⚡ Lance le rendu et reçois ton MP4 ici.\\n\\n"
                 "🧹 Les fichiers du serveur sont supprimés après 2 heures.",
+                reply_markup=menu
+            )
+
+    async def aide(u, c):
+        if ok(u):
+            await u.message.reply_text(
+                "❓ AIDE — ANIME RÉVOLUTION AI\\n\\n"
+                "1️⃣ Appuie sur CRÉER UN RÉCAP.\\n"
+                "2️⃣ Envoie les pages dans le bon ordre.\\n"
+                "3️⃣ Ajoute les noms des personnages si tu les connais.\\n"
+                "4️⃣ Appuie sur LANCER LA CRÉATION.\\n\\n"
+                "🎬 Le MP4 sera envoyé ici sur Telegram.\\n"
+                "🧹 La copie du serveur est supprimée après 2 heures.",
                 reply_markup=menu
             )
 
@@ -476,11 +489,15 @@ def main():
 
     nettoyer_anciens_rendus()
     app = Application.builder().token(os.environ["TELEGRAM_TOKEN"]).concurrent_updates(False).build()
-    # Ne montre que /start dans le menu natif des commandes Telegram.
+    # Menu natif Telegram : seuls /start et /aide sont publiés, dans cet ordre.
     async def configurer_commandes(application):
-        await application.bot.set_my_commands([("start", "Ouvrir ANIME RÉVOLUTION AI")])
+        await application.bot.set_my_commands([
+            BotCommand("start", "1 • Ouvrir le studio"),
+            BotCommand("aide", "2 • Voir le guide d'utilisation"),
+        ])
     app.post_init = configurer_commandes
     app.add_handler(CommandHandler("start", start))
+    app.add_handler(CommandHandler("aide", aide))
     app.add_handler(CallbackQueryHandler(bouton, block=False))
     app.add_handler(MessageHandler(filters.PHOTO | filters.Document.IMAGE, image))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, texte))
