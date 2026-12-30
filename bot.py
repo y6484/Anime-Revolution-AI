@@ -20,11 +20,16 @@ Utilise d'abord les infos de l'utilisateur, puis les noms lus dans les bulles ou
 Si tu n'es pas sûr, n'invente pas de nom : dis « un inconnu ».
 Ignore les pages de crédits ou de publicité : {{"cases":[]}}."""
 
-def analyser(path, infos, avant):
+def analyser(page, infos, avant):
     from google import genai
     from google.genai import types
     client = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
-    img_data = cv2.imencode(".jpg", cv2.imread(path))[1].tobytes()
+    # Réutilise l'image déjà chargée : évite une seconde copie pleine page en RAM.
+    ok, encoded = cv2.imencode(".jpg", page)
+    if not ok:
+        raise RuntimeError("Impossible de préparer l'image pour l'analyse.")
+    img_data = encoded.tobytes()
+    del encoded
     img = types.Part.from_bytes(data=img_data, mime_type="image/jpeg")
     r = client.models.generate_content(model=MODEL,
         contents=[img, PROMPT.format(infos=infos or "aucune", avant=avant[-1500:] or "début")],
@@ -37,18 +42,26 @@ def px(box, w, h):
             min(w, int(x1*w/1000)), min(h, int(y1*h/1000)))
 
 def preparer(page, case):
-    """Efface les textes puis recadre la case."""
+    """Recadre d'abord la case, puis efface ses textes dans ce petit extrait."""
     h, w = page.shape[:2]
-    mask = np.zeros((h, w), np.uint8)
-    for b in case.get("textes", []):
-        x0, y0, x1, y1 = px(b, w, h)
-        cv2.rectangle(mask, (x0, y0), (x1, y1), 255, -1)
-    clean = cv2.inpaint(page, mask, 7, cv2.INPAINT_TELEA) if mask.any() else page
     x0, y0, x1, y1 = px(case["box"], w, h)
     if x1-x0 < 40 or y1-y0 < 40:
         x0, y0, x1, y1 = 0, 0, w, h
+
+    crop = page[y0:y1, x0:x1]
+    ch, cw = crop.shape[:2]
+    mask = np.zeros((ch, cw), np.uint8)
+    for b in case.get("textes", []):
+        bx0, by0, bx1, by1 = px(b, w, h)
+        rx0, ry0 = max(0, bx0-x0), max(0, by0-y0)
+        rx1, ry1 = min(cw, bx1-x0), min(ch, by1-y0)
+        if rx1 > rx0 and ry1 > ry0:
+            cv2.rectangle(mask, (rx0, ry0), (rx1, ry1), 255, -1)
+
+    # Le masque et l'inpainting ne portent plus sur toute la page.
+    clean = cv2.inpaint(crop, mask, 7, cv2.INPAINT_TELEA) if mask.any() else crop.copy()
     fy, fx = case.get("focus", [500, 500])
-    return clean[y0:y1, x0:x1], (fx*w/1000 - x0, fy*h/1000 - y0)
+    return clean, (fx*w/1000 - x0, fy*h/1000 - y0)
 
 def cadre(img, focus, z):
     """Image 1080x1920 avec zoom z centré sur le point important."""
@@ -66,7 +79,9 @@ def cadre(img, focus, z):
                         [0, s, H/2 - s*h/2]])
         m = cv2.warpAffine(np.full((h, w), 255, np.uint8), M, (W, H))
         fg = cv2.warpAffine(img, M, (W, H), flags=cv2.INTER_CUBIC)
-        return np.where(m[..., None] > 127, fg, bg)
+        # Évite le gros tableau temporaire créé par np.where sur 1080x1920.
+        cv2.copyTo(fg, m, bg)
+        return bg
     s = max(W/w, H/h) * z
     cx = np.clip(focus[0], W/2/s, w - W/2/s)
     cy = np.clip(focus[1], H/2/s, h - H/2/s)
@@ -126,7 +141,7 @@ def clip(img, focus, mp3, mots, n, d):
     with tempfile.TemporaryFile() as ffmpeg_log:
         p = subprocess.Popen(["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "bgr24",
             "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-", "-i", mp3, "-vf", f"ass={d}/{n}.ass",
-            "-af", "apad", "-c:v", "libx264", "-preset", "veryfast", "-crf", "27", "-maxrate", "2M",
+            "-af", "apad", "-c:v", "libx264", "-threads", "1", "-preset", "veryfast", "-crf", "27", "-maxrate", "2M",
             "-bufsize", "4M", "-pix_fmt", "yuv420p", "-c:a", "aac", "-ar", "44100", "-t",
             str(frames/FPS), out], stdin=subprocess.PIPE, stderr=ffmpeg_log)
         pipe_error = None
@@ -134,7 +149,10 @@ def clip(img, focus, mp3, mots, n, d):
             for i in range(frames):
                 k = i / max(1, frames-1)
                 z = 1.0 + 0.14*k if n % 2 == 0 else 1.14 - 0.14*k
-                p.stdin.write(cadre(img, focus, z).tobytes())
+                frame = cadre(img, focus, z)
+                # memoryview évite de dupliquer chaque image en bytes avant l'envoi à FFmpeg.
+                p.stdin.write(memoryview(frame))
+                del frame
         except BrokenPipeError as exc:
             pipe_error = exc
         finally:
@@ -172,7 +190,7 @@ async def creer(pages, infos, d):
             raise RuntimeError(f"Image illisible : {os.path.basename(path)}")
         for essai in range(4):
             try:
-                cases = await asyncio.to_thread(analyser, path, infos, histoire)
+                cases = await asyncio.to_thread(analyser, page, infos, histoire)
                 break
             except Exception:
                 if essai == 3: raise
@@ -185,7 +203,9 @@ async def creer(pages, infos, d):
             mots = await voix(texte, mp3)
             img, focus = preparer(page, case)
             clips.append(await asyncio.to_thread(clip, img, focus, mp3, mots, n, d))
+            del img, focus
             histoire += " " + texte
+        del page
     if not clips:
         raise RuntimeError("Aucune case trouvée dans ces images.")
     return await asyncio.to_thread(assembler, clips, d)
