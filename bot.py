@@ -1,6 +1,9 @@
-import os, re, json, asyncio, subprocess, tempfile, shutil, threading
+import os, re, json, asyncio, subprocess, tempfile, shutil, threading, gc
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import cv2, numpy as np
+
+# Limite les threads internes OpenCV pour réduire les buffers RAM simultanés.
+cv2.setNumThreads(1)
 
 W, H, FPS = 1080, 1920, 30
 MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
@@ -205,9 +208,13 @@ async def creer(pages, infos, d):
             mots = await voix(texte, mp3)
             img, focus = preparer(page, case)
             clips.append(await asyncio.to_thread(clip, img, focus, mp3, mots, n, d))
-            del img, focus
             histoire += " " + texte
-        del page
+            # Libère immédiatement les gros tableaux et objets de la case terminée.
+            del img, focus, mots, texte, case
+            gc.collect()
+        # Libère la page entière et les résultats d'analyse avant la page suivante.
+        del page, cases
+        gc.collect()
     if not clips:
         raise RuntimeError("Aucune case trouvée dans ces images.")
     return await asyncio.to_thread(assembler, clips, d)
@@ -287,7 +294,11 @@ def main():
         f = await (m.document or m.photo[-1]).get_file()
         path = f"{c.user_data['dir']}/page{m.message_id}.img"
         await f.download_to_drive(path)
-        if cv2.imread(path) is None:
+        verification = cv2.imread(path)
+        image_valide = verification is not None
+        del verification
+        gc.collect()
+        if not image_valide:
             await m.reply_text("❌ Image illisible (JPG ou PNG).")
             return
         c.user_data["pages"].append((m.message_id, path))
