@@ -287,7 +287,7 @@ def main():
     async def start(u: Update, c):
         if ok(u):
             # Supprime l'ancien clavier persistant d'une version précédente.
-            await u.message.reply_text(" ", reply_markup=ReplyKeyboardRemove())
+            await u.message.reply_text("✅ Menu actualisé.", reply_markup=ReplyKeyboardRemove())
             await u.message.reply_text(
                 "👑 ANIME RÉVOLUTION AI\\n"
                 "━━━━━━━━━━━━━━━━━━\\n"
