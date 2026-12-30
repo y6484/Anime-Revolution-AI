@@ -217,7 +217,9 @@ async def creer(pages, infos, d, progression=None):
     clips, histoire = [], ""
     total_pages = len(pages)
     for page_index, path in enumerate(pages):
-        debut_page = 8 + 77 * page_index / max(1, total_pages)
+        largeur_page = 77 / max(1, total_pages)
+        debut_page = 8 + largeur_page * page_index
+        fin_page = debut_page + largeur_page
         if progression:
             await progression(int(debut_page), f"Analyse de l'image {page_index+1}/{total_pages}")
         page = cv2.imread(path)
@@ -240,7 +242,9 @@ async def creer(pages, infos, d, progression=None):
             if not texte: continue
             n = len(clips)
             mp3 = f"{d}/{n}.mp3"
-            avancement_case = debut_page + 5 + 70 * (case_index / total_cases)
+            debut_case = debut_page + largeur_page * 0.12 + (largeur_page * 0.88) * (case_index / total_cases)
+            fin_case = debut_page + largeur_page * 0.12 + (largeur_page * 0.88) * ((case_index + 1) / total_cases)
+            avancement_case = debut_case
             if progression:
                 await progression(int(avancement_case), f"Création de la voix — case {case_index+1}/{len(cases)}")
             mots = await voix(texte, mp3)
@@ -248,7 +252,7 @@ async def creer(pages, infos, d, progression=None):
             if progression:
                 await progression(int(avancement_case + 2), f"Montage vidéo — case {case_index+1}/{len(cases)}")
             debut_rendu = int(avancement_case + 2)
-            fin_rendu = int(debut_page + 5 + 70 * ((case_index + 1) / total_cases))
+            fin_rendu = int(fin_case)
             boucle = asyncio.get_running_loop()
             dernier_rendu_pct = [-1]
             def signaler_rendu(fait, total):
@@ -264,12 +268,12 @@ async def creer(pages, infos, d, progression=None):
             del img, focus, mots, texte, case
             gc.collect()
             if progression:
-                pct = debut_page + 5 + 70 * ((case_index+1) / total_cases)
+                pct = fin_case
                 await progression(int(pct), f"Montage terminé — image {page_index+1}/{total_pages}")
         del page, cases
         gc.collect()
         if progression:
-            await progression(int(8 + 77 * (page_index+1) / max(1, total_pages)),
+            await progression(int(fin_page),
                                f"Image {page_index+1}/{total_pages} terminée")
     if not clips:
         raise RuntimeError("Aucune case trouvée dans ces images.")
