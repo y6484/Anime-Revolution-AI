@@ -221,10 +221,14 @@ async def reply(update, text):
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.effective_message.reply_text(
-        "🎬 ANIME RÉVOLUTION AI\n\nEnvoie les images de ton manga ou manhwa dans l'ordre. "
-        "Quand tu as terminé, appuie sur « 🎬 CRÉER LA VIDÉO ». "
-        "Le bot prépare le résumé français, la voix, les sous-titres et le montage.\n\n"
-        "Pour commencer un autre récap, appuie sur « ♻️ NOUVEAU RÉCAP ».",
+        "╭━━ 🎬 ANIME RÉVOLUTION AI ━━╮\n"
+        "       ULTIMATE STUDIO\n"
+        "╰━━━━━━━━━━━━━━━━━━━━━━╯\n\n"
+        "📥  ENVOI DES PAGES\n"
+        "Envoie les images de ton manga/manhwa dans l'ordre de lecture.\n\n"
+        "🎞️  CRÉATION AUTOMATIQUE\n"
+        "Le studio prépare le récit français, la voix, les sous-titres et le montage vidéo.\n\n"
+        "👇  Utilise les boutons ci-dessous pour piloter ton studio.",
         reply_markup=KEYBOARD
     )
 
@@ -241,13 +245,19 @@ async def main_menu(update, context):
     await update.effective_message.reply_text("🎬 ANIME RÉVOLUTION AI", reply_markup=KEYBOARD)
 
 async def help_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await reply(update,
-        "📸 1. Envoie les images dans l'ordre de lecture (30 maximum).\n"
-        "🎬 2. Appuie sur CRÉER LA VIDÉO.\n"
-        "🎙️ 3. Le bot génère la narration française, la voix, les sous-titres, la musique et le MP4.\n"
-        "♻️ Pour un nouveau manga, utilise NOUVEAU RÉCAP.\n"
-        "📤 Pour récupérer la dernière vidéo, utilise DERNIÈRE VIDÉO.\n"
-        "Une seule création à la fois pour protéger la mémoire du serveur."
+    await update.effective_message.reply_text(
+        "╭━━ 📚 GUIDE DU STUDIO ━━╮\n"
+        "1️⃣  ENVOIE TES PAGES\n"
+        "   Jusqu'à 30 images, dans l'ordre de lecture.\n\n"
+        "2️⃣  LANCE LE MONTAGE\n"
+        "   Appuie sur 🎬 CRÉER LA VIDÉO.\n\n"
+        "3️⃣  RÉCUPÈRE TON MP4\n"
+        "   Voix française, sous-titres et mouvements fluides sont assemblés automatiquement.\n\n"
+        "♻️  NOUVEAU RÉCAP : démarre un autre manga.\n"
+        "📤  DERNIÈRE VIDÉO : renvoie ton dernier export.\n"
+        "🗑️  SUPPRIMER SESSION : efface les fichiers temporaires.\n\n"
+        "⚙️ Une seule création à la fois pour protéger le serveur.",
+        reply_markup=KEYBOARD
     )
 
 async def show_telegram_id(update, context):
@@ -1762,32 +1772,67 @@ async def reset(update, context):
 async def version(update, context):
     await reply(update, "Anime Révolution AI — Ultimate Studio\nMontage automatique intégré à 🎬 CRÉER LA VIDÉO : FFmpeg, cadrage vertical, zoom fluide, voix, sous-titres, musique et contrôle qualité.")
 
+def cleanup_expired_videos():
+    """Delete local completed MP4 exports two hours after their creation."""
+    cutoff_rows = []
+    with sqlite3.connect(DB) as con:
+        cutoff_rows = con.execute(
+            "SELECT id, output_path FROM projects "
+            "WHERE status='done' AND datetime(created_at) <= datetime('now', '-2 hours')"
+        ).fetchall()
+        for project_id, output_path in cutoff_rows:
+            try:
+                path = Path(output_path)
+                # Only remove exports stored inside this bot's data directory.
+                if path.is_file() and path.resolve().is_relative_to(DATA.resolve()):
+                    path.unlink()
+            except (OSError, ValueError) as exc:
+                print(f"[AUTO_CLEANUP] Export #{project_id}: {type(exc).__name__}", flush=True)
+            con.execute("DELETE FROM projects WHERE id=?", (project_id,))
+    if cutoff_rows:
+        print(f"[AUTO_CLEANUP] {len(cutoff_rows)} export(s) local(aux) expiré(s) supprimé(s) après 2 h.", flush=True)
+    return len(cutoff_rows)
+
+
+async def expired_video_cleanup_loop():
+    """Run a lightweight local-export cleanup every ten minutes."""
+    while True:
+        await asyncio.sleep(600)
+        try:
+            await asyncio.to_thread(cleanup_expired_videos)
+        except Exception as exc:
+            print(f"[AUTO_CLEANUP] Erreur: {type(exc).__name__}: {exc}", flush=True)
+
+
 async def post_init(app):
     db_init()
+    # Supprimer immédiatement les exports déjà expirés, puis vérifier toutes les 10 minutes.
+    await asyncio.to_thread(cleanup_expired_videos)
+    app.create_task(expired_video_cleanup_loop(), name="expired-video-cleanup")
     # Initialiser les tables de progression des séries et les limites quotidiennes.
     series_engine.init(DB)
     commands = [
-        ("start", "Démarrer le bot"),
-        ("aide", "Afficher les étapes"),
-        ("video", "Créer une vidéo depuis les images envoyées"),
-        ("id", "Afficher ton identifiant Telegram"),
-        ("quota", "Voir le quota vidéo quotidien"),
-        ("testvideo", "Test de rendu réservé à l’administrateur"),
-        ("manga", "Créer ou poursuivre un récap manga"),
-        ("continue", "Continuer le dernier manga"),
-        ("series", "Voir les mangas et leur progression"),
-        ("analyse", "Analyser les images et écrire la narration"),
-        ("texte", "Écrire ou modifier la narration"),
-        ("voix", "Basculer entre voix féminine et masculine"),
-        ("qualite", "Basculer entre 720p et 1080p"),
-        ("musique", "Ajouter une musique personnelle"),
-        ("animation", "Créer un motion-comic illustré"),
-        ("medias", "Voir les médias du projet"),
-        ("projets", "Voir les dernières vidéos créées"),
-        ("renvoyer", "Renvoyer la dernière vidéo"),
-        ("reset", "Préparer un nouveau récapitulatif"),
-        ("supprimer_session", "Supprimer les fichiers temporaires de la session"),
-        ("promo", "État de la promotion Facebook"),
+        ("start", "🎬 Ouvrir le studio"),
+        ("aide", "📚 Guide et commandes"),
+        ("video", "🎞️ Lancer le rendu vidéo"),
+        ("quota", "📊 Consulter le quota du jour"),
+        ("renvoyer", "📤 Renvoyer le dernier MP4"),
+        ("reset", "♻️ Préparer un nouveau récap"),
+        ("supprimer_session", "🗑️ Effacer les fichiers temporaires"),
+        ("manga", "📖 Créer un récap manga"),
+        ("continue", "⏩ Continuer le dernier manga"),
+        ("series", "📚 Voir les séries suivies"),
+        ("analyse", "🧠 Analyser les pages"),
+        ("texte", "✍️ Modifier la narration"),
+        ("voix", "🎙️ Choisir la voix"),
+        ("qualite", "⚙️ Régler la qualité vidéo"),
+        ("musique", "🎵 Ajouter ta musique"),
+        ("animation", "✨ Créer un motion-comic"),
+        ("medias", "🖼️ Voir les médias reçus"),
+        ("projets", "🗂️ Historique des projets"),
+        ("promo", "📣 Outils de promotion"),
+        ("id", "🆔 Afficher ton identifiant"),
+        ("testvideo", "🧪 Test admin uniquement"),
     ]
     await app.bot.set_my_commands([BotCommand(name, description) for name, description in commands])
     if promo_engine.is_configured():
