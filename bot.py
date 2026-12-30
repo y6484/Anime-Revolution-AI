@@ -268,27 +268,34 @@ async def creer(pages, infos, d, progression=None):
 
 # ---------- Telegram ----------
 def main():
-    from telegram import Update, InlineKeyboardButton as B, InlineKeyboardMarkup as K
+    from telegram import Update, InlineKeyboardButton as B, InlineKeyboardMarkup as K, ReplyKeyboardRemove
     from telegram.ext import (Application, CommandHandler, CallbackQueryHandler,
                               MessageHandler, filters)
     owner = os.getenv("OWNER_ID")
     verrou = asyncio.Lock()
     def ok(u): return not owner or str(u.effective_user.id) == owner
     menu = K([
-        [B("🎬 CRÉER UN RÉCAP", callback_data="new")],
-        [B("❓ AIDE", callback_data="help")]
+        [B("🎬  CRÉER UN RÉCAP", callback_data="new")],
+        [B("❓  AIDE", callback_data="help")]
     ])
     fin = K([
-        [B("🎬 LANCER LA CRÉATION", callback_data="go")],
-        [B("🗑️ SUPPRIMER LA SESSION", callback_data="delete")]
+        [B("🚀  LANCER LA CRÉATION", callback_data="go")],
+        [B("🗑️  SUPPRIMER LA SESSION", callback_data="delete")],
+        [B("🏠  MENU PRINCIPAL", callback_data="home")]
     ])
 
     async def start(u: Update, c):
         if ok(u):
+            # Supprime l'ancien clavier persistant d'une version précédente.
+            await u.message.reply_text(" ", reply_markup=ReplyKeyboardRemove())
             await u.message.reply_text(
-                "👑 ANIME RÉVOLUTION AI\\n\\n"
-                "Envoie tes pages de manga dans l'ordre, puis lance la création.\\n"
-                "Une seule création vidéo à la fois.",
+                "👑 ANIME RÉVOLUTION AI\\n"
+                "━━━━━━━━━━━━━━━━━━\\n"
+                "🎞️ Ton studio de récaps manga et manhwa\\n\\n"
+                "📥 Envoie tes pages dans l'ordre.\\n"
+                "🎙️ Ajoute les noms des personnages pour une narration précise.\\n"
+                "⚡ Lance le rendu et reçois ton MP4 ici.\\n\\n"
+                "🧹 Les fichiers du serveur sont supprimés après 2 heures.",
                 reply_markup=menu
             )
 
@@ -296,6 +303,9 @@ def main():
         q = u.callback_query
         await q.answer()
         if not ok(u): return
+        if q.data == "home":
+            await q.message.reply_text("👑 ANIME RÉVOLUTION AI — MENU PRINCIPAL", reply_markup=menu)
+            return
         if q.data == "help":
             await q.message.reply_text(
                 "❓ AIDE — ANIME RÉVOLUTION AI\\n\\n"
@@ -315,9 +325,14 @@ def main():
             vider(c)
             c.user_data.update(dir=tempfile.mkdtemp(prefix="anime_revolution_"), pages=[], infos="")
             await q.message.reply_text(
-                "📸 Envoie les images dans l'ordre (en FICHIER pour la qualité).\n"
-                "✍️ Envoie aussi un message avec le titre et les noms, ex :\n"
-                "Boruto. Boruto = blond ; Kawaki = cheveux noirs et blonds", reply_markup=fin)
+                "📥 SESSION DE CRÉATION OUVERTE\\n"
+                "━━━━━━━━━━━━━━━━━━\\n"
+                "1️⃣ Envoie toutes les pages dans l'ordre.\\n"
+                "2️⃣ Ajoute le titre et les noms des personnages.\\n"
+                "3️⃣ Appuie sur 🚀 LANCER LA CRÉATION.\\n\\n"
+                "💡 Envoie les images en fichier pour préserver leur qualité.",
+                reply_markup=fin
+            )
             return
         pages, d = c.user_data.get("pages"), c.user_data.get("dir")
         if not pages:
