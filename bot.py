@@ -211,9 +211,13 @@ def assembler(clips, d):
         out = f"{d}/petit.mp4"
     return out
 
-async def creer(pages, infos, d):
+async def creer(pages, infos, d, progression=None):
     clips, histoire = [], ""
-    for path in pages:
+    total_pages = len(pages)
+    for page_index, path in enumerate(pages):
+        debut_page = 8 + 77 * page_index / max(1, total_pages)
+        if progression:
+            await progression(int(debut_page), f"Analyse de l'image {page_index+1}/{total_pages}")
         page = cv2.imread(path)
         if page is None:
             raise RuntimeError(f"Image illisible : {os.path.basename(path)}")
@@ -223,25 +227,44 @@ async def creer(pages, infos, d):
                 break
             except Exception:
                 if essai == 3: raise
+                if progression:
+                    await progression(int(debut_page + 2), "Nouvelle tentative d'analyse...")
                 await asyncio.sleep(20*(essai+1))   # quota gratuit Gemini
-        for case in cases:
+        if progression:
+            await progression(int(debut_page + 4), f"{len(cases)} case(s) détectée(s) sur l'image {page_index+1}")
+        total_cases = max(1, len(cases))
+        for case_index, case in enumerate(cases):
             texte = case.get("narration", "").strip()
             if not texte: continue
             n = len(clips)
             mp3 = f"{d}/{n}.mp3"
+            avancement_case = debut_page + 5 + 70 * (case_index / total_cases)
+            if progression:
+                await progression(int(avancement_case), f"Création de la voix — case {case_index+1}/{len(cases)}")
             mots = await voix(texte, mp3)
             img, focus = preparer(page, case)
+            if progression:
+                await progression(int(avancement_case + 2), f"Montage vidéo — case {case_index+1}/{len(cases)}")
             clips.append(await asyncio.to_thread(clip, img, focus, mp3, mots, n, d))
             histoire += " " + texte
-            # Libère immédiatement les gros tableaux et objets de la case terminée.
             del img, focus, mots, texte, case
             gc.collect()
-        # Libère la page entière et les résultats d'analyse avant la page suivante.
+            if progression:
+                pct = debut_page + 5 + 70 * ((case_index+1) / total_cases)
+                await progression(int(pct), f"Montage terminé — image {page_index+1}/{total_pages}")
         del page, cases
         gc.collect()
+        if progression:
+            await progression(int(8 + 77 * (page_index+1) / max(1, total_pages)),
+                               f"Image {page_index+1}/{total_pages} terminée")
     if not clips:
         raise RuntimeError("Aucune case trouvée dans ces images.")
-    return await asyncio.to_thread(assembler, clips, d)
+    if progression:
+        await progression(90, "Assemblage des séquences...")
+    video = await asyncio.to_thread(assembler, clips, d)
+    if progression:
+        await progression(95, "Vidéo prête — préparation de l'envoi Telegram")
+    return video
 
 # ---------- Telegram ----------
 def main():
@@ -263,7 +286,7 @@ def main():
         if not ok(u): return
         if q.data == "new":
             vider(c)
-            c.user_data.update(dir=tempfile.mkdtemp(), pages=[], infos="")
+            c.user_data.update(dir=tempfile.mkdtemp(prefix="anime_revolution_"), pages=[], infos="")
             await q.message.reply_text(
                 "📸 Envoie les images dans l'ordre (en FICHIER pour la qualité).\n"
                 "✍️ Envoie aussi un message avec le titre et les noms, ex :\n"
@@ -275,15 +298,37 @@ def main():
             return
         infos = c.user_data["infos"]
         c.user_data.clear()
-        await q.message.reply_text(f"⏳ Création avec {len(pages)} images... ça peut être long.")
+        progression_msg = await q.message.reply_text("⏳ CHARGEMENT... 1%\n[░░░░░░░░░░░░░░░░░░░░]\nPréparation du rendu...")
+        dernier_pct = -1
+        async def progression(pct, phase):
+            nonlocal dernier_pct
+            pct = max(1, min(97, int(pct)))
+            if pct == dernier_pct:
+                return
+            dernier_pct = pct
+            remplis = pct // 5
+            barre = "█" * remplis + "░" * (20-remplis)
+            try:
+                await progression_msg.edit_text(
+                    f"⏳ CHARGEMENT... {pct}%\n[{barre}]\n{phase}"
+                )
+            except Exception as exc:
+                print("PROGRESSION TELEGRAM:", repr(exc), flush=True)
         succes = False
         try:
             async with verrou:
-                video = await creer([p for _, p in sorted(pages)], infos, d)
+                await progression(3, "Démarrage du moteur de création...")
+                video = await creer([p for _, p in sorted(pages)], infos, d, progression)
+            await progression(97, "Envoi de la vidéo dans Telegram...")
             with open(video, "rb") as f:
                 await q.message.reply_video(f, width=W, height=H, supports_streaming=True,
                     reply_markup=menu, read_timeout=600, write_timeout=600)
             succes = True
+            barre = "█" * 20
+            try:
+                await progression_msg.edit_text(f"✅ CHARGEMENT TERMINÉ — 100%\n[{barre}]\n🎬 Vidéo envoyée avec succès !")
+            except Exception as exc:
+                print("PROGRESSION FINALE TELEGRAM:", repr(exc), flush=True)
             # Garder la vidéo et ses fichiers de travail sur le serveur pendant 2 heures.
             asyncio.create_task(supprimer_apres_deux_heures(d))
         except Exception as e:
@@ -296,6 +341,17 @@ def main():
     def vider(c):
         if c.user_data.get("dir"): shutil.rmtree(c.user_data["dir"], ignore_errors=True)
         c.user_data.clear()
+
+    def nettoyer_anciens_rendus():
+        """Au redémarrage, supprime les anciens dossiers de rendu restés sur le disque."""
+        racine = tempfile.gettempdir()
+        for nom in os.listdir(racine):
+            if not nom.startswith("anime_revolution_"):
+                continue
+            chemin = os.path.join(racine, nom)
+            if os.path.isdir(chemin):
+                shutil.rmtree(chemin, ignore_errors=True)
+                print(f"NETTOYAGE DEMARRAGE: ancien rendu supprimé: {chemin}", flush=True)
 
     async def supprimer_apres_deux_heures(dossier):
         """Conserve le rendu sur le serveur pendant 2 h, puis supprime tout le dossier."""
@@ -333,6 +389,7 @@ def main():
             c.user_data["infos"] += u.message.text + "\n"
             await u.message.reply_text("✅ Noms notés", reply_markup=fin)
 
+    nettoyer_anciens_rendus()
     app = Application.builder().token(os.environ["TELEGRAM_TOKEN"]).concurrent_updates(False).build()
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CallbackQueryHandler(bouton, block=False))
