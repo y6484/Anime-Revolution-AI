@@ -274,16 +274,43 @@ def main():
     owner = os.getenv("OWNER_ID")
     verrou = asyncio.Lock()
     def ok(u): return not owner or str(u.effective_user.id) == owner
-    menu = K([[B("🎬 Créer une vidéo", callback_data="new")]])
-    fin = K([[B("✅ Terminé, créer la vidéo", callback_data="go")]])
+    menu = K([
+        [B("🎬 CRÉER UN RÉCAP", callback_data="new")],
+        [B("❓ AIDE", callback_data="help")]
+    ])
+    fin = K([
+        [B("🎬 LANCER LA CRÉATION", callback_data="go")],
+        [B("🗑️ SUPPRIMER LA SESSION", callback_data="delete")]
+    ])
 
     async def start(u: Update, c):
-        if ok(u): await u.message.reply_text("Salut Empereur tech 👑", reply_markup=menu)
+        if ok(u):
+            await u.message.reply_text(
+                "👑 ANIME RÉVOLUTION AI\\n\\n"
+                "Envoie tes pages de manga dans l'ordre, puis lance la création.\\n"
+                "Une seule création vidéo à la fois.",
+                reply_markup=menu
+            )
 
     async def bouton(u, c):
         q = u.callback_query
         await q.answer()
         if not ok(u): return
+        if q.data == "help":
+            await q.message.reply_text(
+                "❓ AIDE — ANIME RÉVOLUTION AI\\n\\n"
+                "1. Appuie sur CRÉER UN RÉCAP.\\n"
+                "2. Envoie les pages dans l'ordre, de préférence en fichier.\\n"
+                "3. Ajoute le titre et les noms des personnages si tu les connais.\\n"
+                "4. Appuie une seule fois sur LANCER LA CRÉATION.\\n\\n"
+                "La vidéo est envoyée ici sur Telegram. La copie du serveur est supprimée après 2 heures.",
+                reply_markup=menu
+            )
+            return
+        if q.data == "delete":
+            vider(c)
+            await q.message.reply_text("🗑️ Session supprimée. Tu peux commencer un nouveau récap.", reply_markup=menu)
+            return
         if q.data == "new":
             vider(c)
             c.user_data.update(dir=tempfile.mkdtemp(prefix="anime_revolution_"), pages=[], infos="")
@@ -382,7 +409,11 @@ def main():
             await m.reply_text("❌ Image illisible (JPG ou PNG).")
             return
         c.user_data["pages"].append((m.message_id, path))
-        await m.reply_text(f"✅ Image {len(c.user_data['pages'])} reçue", reply_markup=fin)
+        # Un seul clavier d'action pour la session : pas de boutons répétés à chaque image.
+        if len(c.user_data["pages"]) == 1:
+            await m.reply_text("✅ Première image reçue. Continue à envoyer les pages, puis lance la création.", reply_markup=fin)
+        else:
+            await m.reply_text(f"✅ Image {len(c.user_data['pages'])} reçue.")
 
     async def texte(u, c):
         if ok(u) and "dir" in c.user_data:
@@ -391,6 +422,10 @@ def main():
 
     nettoyer_anciens_rendus()
     app = Application.builder().token(os.environ["TELEGRAM_TOKEN"]).concurrent_updates(False).build()
+    # Ne montre que /start dans le menu natif des commandes Telegram.
+    async def configurer_commandes(application):
+        await application.bot.set_my_commands([("start", "Ouvrir ANIME RÉVOLUTION AI")])
+    app.post_init = configurer_commandes
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CallbackQueryHandler(bouton, block=False))
     app.add_handler(MessageHandler(filters.PHOTO | filters.Document.IMAGE, image))
