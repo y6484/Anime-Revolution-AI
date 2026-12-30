@@ -141,7 +141,9 @@ def clip(img, focus, mp3, mots, n, d):
     with tempfile.TemporaryFile() as ffmpeg_log:
         p = subprocess.Popen(["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "bgr24",
             "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-", "-i", mp3, "-vf", f"ass={d}/{n}.ass",
-            "-af", "apad", "-c:v", "libx264", "-threads", "1", "-preset", "veryfast", "-crf", "27", "-maxrate", "2M",
+            "-af", "apad", "-c:v", "libx264", "-threads", "1", "-preset", "ultrafast", "-tune", "zerolatency",
+            "-x264-params", "rc-lookahead=0:sync-lookahead=0:bframes=0:ref=1:mbtree=0",
+            "-crf", "27", "-maxrate", "2M",
             "-bufsize", "4M", "-pix_fmt", "yuv420p", "-c:a", "aac", "-ar", "44100", "-t",
             str(frames/FPS), out], stdin=subprocess.PIPE, stderr=ffmpeg_log)
         pipe_error = None
