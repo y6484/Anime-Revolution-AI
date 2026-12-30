@@ -122,18 +122,33 @@ def clip(img, focus, mp3, mots, n, d):
     ass(mots, f"{d}/{n}.ass")
     frames = int((duree(mp3) + 0.15) * FPS) + 1
     out = f"{d}/{n}.mp4"
-    p = subprocess.Popen(["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "bgr24",
-        "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-", "-i", mp3, "-vf", f"ass={d}/{n}.ass",
-        "-af", "apad", "-c:v", "libx264", "-preset", "veryfast", "-crf", "27", "-maxrate", "2M",
-        "-bufsize", "4M", "-pix_fmt", "yuv420p", "-c:a", "aac", "-ar", "44100", "-t",
-        str(frames/FPS), out], stdin=subprocess.PIPE)
-    for i in range(frames):
-        k = i / max(1, frames-1)
-        z = 1.0 + 0.14*k if n % 2 == 0 else 1.14 - 0.14*k
-        p.stdin.write(cadre(img, focus, z).tobytes())
-    p.stdin.close()
-    if p.wait():
-        raise RuntimeError("Erreur ffmpeg")
+    # Capturer l'erreur FFmpeg sans bloquer son flux de sortie.
+    with tempfile.TemporaryFile() as ffmpeg_log:
+        p = subprocess.Popen(["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "bgr24",
+            "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-", "-i", mp3, "-vf", f"ass={d}/{n}.ass",
+            "-af", "apad", "-c:v", "libx264", "-preset", "veryfast", "-crf", "27", "-maxrate", "2M",
+            "-bufsize", "4M", "-pix_fmt", "yuv420p", "-c:a", "aac", "-ar", "44100", "-t",
+            str(frames/FPS), out], stdin=subprocess.PIPE, stderr=ffmpeg_log)
+        pipe_error = None
+        try:
+            for i in range(frames):
+                k = i / max(1, frames-1)
+                z = 1.0 + 0.14*k if n % 2 == 0 else 1.14 - 0.14*k
+                p.stdin.write(cadre(img, focus, z).tobytes())
+        except BrokenPipeError as exc:
+            pipe_error = exc
+        finally:
+            if p.stdin and not p.stdin.closed:
+                try:
+                    p.stdin.close()
+                except BrokenPipeError:
+                    pass
+        code = p.wait()
+        ffmpeg_log.seek(0)
+        detail = ffmpeg_log.read().decode("utf-8", errors="replace").strip()
+        if code != 0 or pipe_error:
+            cause = detail[-1800:] if detail else "FFmpeg s'est arrêté avant la fin du rendu (aucun détail fourni)."
+            raise RuntimeError(f"Échec FFmpeg (code {code}) : {cause}")
     return out
 
 def assembler(clips, d):
