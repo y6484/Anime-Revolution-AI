@@ -37,7 +37,31 @@ def analyser(page, infos, avant):
     r = client.models.generate_content(model=MODEL,
         contents=[img, PROMPT.format(infos=infos or "aucune", avant=avant[-1500:] or "début")],
         config=types.GenerateContentConfig(response_mime_type="application/json"))
-    return json.loads(r.text)["cases"]
+    data = json.loads(r.text)
+    cases = data.get("cases", []) if isinstance(data, dict) else []
+    # Certains retours du modèle contiennent des coordonnées incomplètes.
+    # Les valider ici évite le crash « not enough values to unpack » dans px().
+    propres = []
+    for case in cases if isinstance(cases, list) else []:
+        if not isinstance(case, dict):
+            continue
+        box = case.get("box")
+        focus = case.get("focus", [500, 500])
+        if (not isinstance(box, (list, tuple)) or len(box) != 4
+                or not all(isinstance(v, (int, float)) for v in box)):
+            continue
+        if (not isinstance(focus, (list, tuple)) or len(focus) != 2
+                or not all(isinstance(v, (int, float)) for v in focus)):
+            focus = [500, 500]
+        textes = case.get("textes", [])
+        if not isinstance(textes, list):
+            textes = []
+        case["focus"] = focus
+        case["textes"] = [b for b in textes
+                          if isinstance(b, (list, tuple)) and len(b) == 4
+                          and all(isinstance(v, (int, float)) for v in b)]
+        propres.append(case)
+    return propres
 
 def px(box, w, h):
     y0, x0, y1, x1 = box
