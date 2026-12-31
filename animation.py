@@ -18,7 +18,21 @@ def api(url, payload=None, timeout=120):
     req = urllib.request.Request(url, data=data, headers=headers(), method="POST" if data else "GET")
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
-            return json.loads(r.read(8000000).decode())
+            raw = r.read(8000000)
+            text = raw.decode("utf-8", "replace").strip()
+            if not text:
+                raise RuntimeError("Réponse Agnes vide (HTTP %s, endpoint %s). Réessaie dans quelques instants." % (r.status, urllib.parse.urlsplit(url).path))
+            try:
+                result = json.loads(text)
+            except json.JSONDecodeError:
+                preview = " ".join(text[:300].split())
+                raise RuntimeError("Réponse Agnes non-JSON (HTTP %s, type %s, endpoint %s): %s" % (
+                    r.status, r.headers.get("Content-Type", "inconnu"),
+                    urllib.parse.urlsplit(url).path, preview or "(vide)"))
+            if not isinstance(result, dict):
+                raise RuntimeError("Réponse Agnes inattendue (%s) sur %s." % (
+                    type(result).__name__, urllib.parse.urlsplit(url).path))
+            return result
     except urllib.error.HTTPError as e:
         detail = e.read(1500).decode("utf-8", "replace")
         if e.code == 401: raise RuntimeError("Clé Agnes refusée (401).")
@@ -49,11 +63,19 @@ def scene(path, infos, history):
     data = api(BASE + "/v1/chat/completions", {"model": TEXT_MODEL, "messages": [{"role":"user","content":[
         {"type":"text","text":prompt},{"type":"image_url","image_url":{"url":image_uri(path)}}]}],
         "temperature":0.3,"max_tokens":600})
-    raw = data["choices"][0]["message"]["content"]
+    try:
+        raw = data["choices"][0]["message"]["content"]
+    except (KeyError, IndexError, TypeError):
+        raise RuntimeError("Agnes Vision n'a pas retourné de contenu exploitable.")
     if isinstance(raw, list): raw = "".join(x.get("text","") for x in raw if isinstance(x,dict))
-    raw = str(raw).strip().strip(chr(96)).replace("json\n", "", 1)
+    raw = str(raw or "").strip().strip(chr(96)).replace("json\n", "", 1)
     a, b = raw.find("{"), raw.rfind("}")
-    result = json.loads(raw[a:b+1])
+    if a < 0 or b <= a:
+        raise RuntimeError("Agnes Vision a renvoyé une réponse vide ou sans JSON. Réessaie cette page.")
+    try:
+        result = json.loads(raw[a:b+1])
+    except json.JSONDecodeError as exc:
+        raise RuntimeError("JSON de scène Agnes invalide (position %s)." % exc.pos)
     if not result.get("visual_prompt"): raise RuntimeError("Agnes n'a pas décrit la scène.")
     dialogues = result.get("dialogues") or []
     result["dialogues"] = [x for x in dialogues[:2]
