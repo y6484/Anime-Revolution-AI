@@ -104,9 +104,12 @@ def cadre(img, focus, z, fond_large=None):
             bg = (cv2.GaussianBlur(bg, (0, 0), 25) * 0.5).astype(np.uint8)
         else:
             bg = fond_large.copy()
-        s = W / min(w, h*1.35) * z
-        M = np.float32([[s, 0, W/2 - s*np.clip(focus[0], W/2/s, max(W/2/s, w-W/2/s))],
-                        [0, s, H/2 - s*h/2]])
+        # Les cases horizontales restent entièrement visibles : largeur pleine,
+        # hauteur proportionnelle, centrées sur un fond flou plein écran.
+        s = (W / max(1, w)) * z
+        visible_h = h * s
+        M = np.float32([[s, 0, 0],
+                        [0, s, H/2 - visible_h/2]])
         m = cv2.warpAffine(np.full((h, w), 255, np.uint8), M, (W, H))
         fg = cv2.warpAffine(img, M, (W, H), flags=cv2.INTER_CUBIC)
         # Évite le gros tableau temporaire créé par np.where sur 1080x1920.
@@ -225,33 +228,43 @@ def clip(img, focus, mp3, mots, n, d, progress_callback=None):
     return out
 
 def choisir_musique():
-    """Télécharge et met en cache une piste dont la fiche IA indique le domaine public."""
+    """Choisit une piste instrumentale dynamique sous licence CC0/domaine public."""
     data_dir = os.getenv("DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
     cache = os.getenv("MUSIC_CACHE_DIR", os.path.join(data_dir, "music"))
     os.makedirs(cache, exist_ok=True)
-    pistes = [os.path.join(cache, n) for n in os.listdir(cache) if n.lower().endswith(".mp3")]
-    # Une nouvelle piste est ajoutée progressivement, sans retélécharger les anciennes.
-    if len(pistes) < 12:
+    # Ne plus réutiliser les anciennes pistes génériques qui donnaient un fond musical fade.
+    pistes = [os.path.join(cache, n) for n in os.listdir(cache)
+              if n.lower().endswith(".mp3") and n.startswith("epic_")
+              and os.path.getsize(os.path.join(cache, n)) > 100_000]
+    if len(pistes) < 8:
         try:
-            query = 'mediatype:audio AND (licenseurl:http*publicdomain* OR licenseurl:http*zero*) AND (subject:music OR title:music)'
+            query = ('mediatype:audio AND (licenseurl:http*publicdomain* OR licenseurl:http*zero*) '
+                     'AND (title:epic OR title:cinematic OR title:orchestral OR title:trailer '
+                     'OR title:action OR subject:cinematic OR subject:orchestral)')
             params = urllib.parse.urlencode({
-                "q": query, "fl[]": ["identifier", "title", "licenseurl"],
-                "rows": "35", "output": "json"
+                "q": query, "fl[]": ["identifier", "title", "licenseurl", "description"],
+                "rows": "80", "output": "json"
             }, doseq=True)
             req = urllib.request.Request(
                 "https://archive.org/advancedsearch.php?" + params,
-                headers={"User-Agent": "MiniStormRecapBot/1.0 (music-library)"})
+                headers={"User-Agent": "MiniStormRecapBot/2.0 (music-library)"})
             with urllib.request.urlopen(req, timeout=15) as response:
                 docs = json.loads(response.read(2_000_000).decode("utf-8")).get("response", {}).get("docs", [])
             random.shuffle(docs)
+            mots_cles = ("epic", "cinematic", "orchestral", "trailer", "action",
+                         "dramatic", "battle", "adventure", "hybrid", "intense")
             for doc in docs:
                 ident = doc.get("identifier", "")
                 licence = str(doc.get("licenseurl", "")).lower()
+                texte_fiche = (str(doc.get("title", "")) + " " +
+                               str(doc.get("description", ""))).lower()
                 if not ident or not ("publicdomain" in licence or "zero" in licence):
+                    continue
+                if not any(m in texte_fiche for m in mots_cles):
                     continue
                 meta_req = urllib.request.Request(
                     f"https://archive.org/metadata/{urllib.parse.quote(ident)}",
-                    headers={"User-Agent": "MiniStormRecapBot/1.0"})
+                    headers={"User-Agent": "MiniStormRecapBot/2.0"})
                 with urllib.request.urlopen(meta_req, timeout=15) as response:
                     meta = json.loads(response.read(2_000_000).decode("utf-8"))
                 meta_licence = str(meta.get("metadata", {}).get("licenseurl", "")).lower()
@@ -265,12 +278,13 @@ def choisir_musique():
                     continue
                 track = random.choice(files)
                 filename = os.path.basename(track["name"])
-                destination = os.path.join(cache, re.sub(r"[^A-Za-z0-9._-]", "_", ident + "_" + filename))
+                safe_name = re.sub(r"[^A-Za-z0-9._-]", "_", ident + "_" + filename)
+                destination = os.path.join(cache, "epic_" + safe_name)
                 if os.path.exists(destination) and os.path.getsize(destination) > 100_000:
                     pistes.append(destination)
                     break
                 url = "https://archive.org/download/" + urllib.parse.quote(ident) + "/" + urllib.parse.quote(track["name"])
-                download_req = urllib.request.Request(url, headers={"User-Agent": "MiniStormRecapBot/1.0"})
+                download_req = urllib.request.Request(url, headers={"User-Agent": "MiniStormRecapBot/2.0"})
                 with urllib.request.urlopen(download_req, timeout=30) as response, open(destination + ".part", "wb") as output:
                     total = 0
                     while True:
@@ -284,11 +298,11 @@ def choisir_musique():
                 os.replace(destination + ".part", destination)
                 if os.path.getsize(destination) > 100_000:
                     pistes.append(destination)
-                    print("MUSIQUE AJOUTÉE:", doc.get("title", ident), flush=True)
+                    print("MUSIQUE ÉPIQUE AJOUTÉE:", doc.get("title", ident), flush=True)
                     break
                 os.remove(destination)
         except Exception as exc:
-            print("BIBLIOTHÈQUE MUSICALE:", repr(exc), flush=True)
+            print("BIBLIOTHÈQUE MUSICALE ÉPIQUE:", repr(exc), flush=True)
             try:
                 for name in os.listdir(cache):
                     if name.endswith(".part"):
