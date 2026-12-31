@@ -502,7 +502,7 @@ def main():
             progress_msg = await q.message.reply_text("🌍 MINI STORM — ANIMATION\\n⏳ Préparation avec Agnes...")
             last_pct = [-1]
             async def anim_progress(pct, phase):
-                pct = max(1, min(97, int(pct)))
+                pct = max(1, min(100, int(pct)))
                 if pct == last_pct[0]:
                     return
                 last_pct[0] = pct
