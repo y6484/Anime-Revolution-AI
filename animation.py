@@ -1,7 +1,7 @@
 import os, json, time, base64, asyncio, subprocess, urllib.request, urllib.error, urllib.parse
 import cv2
 
-BASE = "https://apihub.agnes-ai.com"
+BASE = os.getenv("AGNES_API_BASE", "https://apihub.agnes-ai.com").rstrip("/")
 TEXT_MODEL = "agnes-3.0-flash"
 VIDEO_MODEL = "agnes-video-2.5-flash"
 SECONDS = 8
@@ -71,7 +71,13 @@ def generate(path, prompt, target):
     while time.time() < deadline:
         time.sleep(wait)
         poll = BASE + "/agnesapi?" + urllib.parse.urlencode({"video_id":vid,"model_name":VIDEO_MODEL})
-        status = api(poll, timeout=60)
+        try:
+            status = api(poll, timeout=60)
+        except RuntimeError as exc:
+            if "429" in str(exc):
+                time.sleep(35)
+                continue
+            raise
         if status.get("status") == "completed" and status.get("url"): break
         if status.get("status") == "failed": raise RuntimeError("Agnes: " + str(status.get("error") or "animation échouée")[:250])
         wait = min(30, wait+3)
