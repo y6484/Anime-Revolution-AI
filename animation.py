@@ -55,7 +55,9 @@ def scene(path, infos, history):
     a, b = raw.find("{"), raw.rfind("}")
     result = json.loads(raw[a:b+1])
     if not result.get("visual_prompt"): raise RuntimeError("Agnes n'a pas décrit la scène.")
-    result["dialogues"] = [x for x in result.get("dialogues",[])[:2] if x.get("text")]
+    dialogues = result.get("dialogues") or []
+    result["dialogues"] = [x for x in dialogues[:2]
+                           if isinstance(x, dict) and str(x.get("text", "")).strip()]
     return result
 
 def generate(path, prompt, target):
