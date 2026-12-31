@@ -30,11 +30,19 @@ def _est_noir_et_blanc(path):
 
 
 def _image_data_uri(path):
-    with open(path, "rb") as stream:
-        raw = stream.read()
-    import mimetypes
-    mime = mimetypes.guess_type(path)[0] or "image/png"
-    return "data:" + mime + ";base64," + base64.b64encode(raw).decode("ascii")
+    image = cv2.imread(path, cv2.IMREAD_COLOR)
+    if image is None:
+        raise RuntimeError("Image manga illisible.")
+    h, w = image.shape[:2]
+    scale = min(1.0, 1024.0 / max(w, h))
+    if scale < 1.0:
+        image = cv2.resize(image, (max(1, int(w * scale)), max(1, int(h * scale))),
+                           interpolation=cv2.INTER_AREA)
+    ok, encoded = cv2.imencode(".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, 92])
+    del image
+    if not ok:
+        raise RuntimeError("Impossible de préparer l'image pour Agnes.")
+    return "data:image/jpeg;base64," + base64.b64encode(encoded.tobytes()).decode("ascii")
 
 
 def coloriser_page(source, destination):
