@@ -415,17 +415,18 @@ async def creer(pages, infos, d, progression=None):
 
 # ---------- Telegram ----------
 def main():
-    from telegram import Update, InlineKeyboardButton as B, InlineKeyboardMarkup as K, ReplyKeyboardRemove, BotCommand
+    from telegram import Update, InlineKeyboardButton as B, InlineKeyboardMarkup as K, ReplyKeyboardMarkup, BotCommand
     from telegram.ext import (Application, CommandHandler, CallbackQueryHandler,
                               MessageHandler, filters)
     owner = os.getenv("OWNER_ID")
     verrou = asyncio.Lock()
     def ok(u): return not owner or str(u.effective_user.id) == owner
-    menu = K([
-        [B("🎬  CRÉER UN RÉCAP", callback_data="new")],
-        [B("🌍  ANIMER UN MANGA", callback_data="anim_new")],
-        [B("❓  AIDE", callback_data="help")]
-    ])
+    menu = ReplyKeyboardMarkup(
+        [["🎬 CRÉER UN RÉCAP", "🎞️ ANIMER UN MANGA"],
+         ["♻️ NOUVEAU PROJET", "ℹ️ AIDE"]],
+        resize_keyboard=True, is_persistent=True,
+        input_field_placeholder="Choisis une action Mini Storm..."
+    )
     fin = K([
         [B("🚀  LANCER LA CRÉATION", callback_data="go")],
         [B("🗑️  SUPPRIMER LA SESSION", callback_data="delete")],
@@ -453,8 +454,6 @@ def main():
 
     async def start(u: Update, c):
         if ok(u):
-            # Supprime l'ancien clavier persistant d'une version précédente.
-            await u.message.reply_text("✅ Menu actualisé.", reply_markup=ReplyKeyboardRemove())
             await u.message.reply_text(
                 "👑 ANIME RÉVOLUTION AI\\n"
                 "━━━━━━━━━━━━━━━━━━\\n"
@@ -712,6 +711,19 @@ def main():
         else:
             await m.reply_text(f"✅ Image {len(c.user_data['pages'])} reçue.", reply_markup=clavier)
 
+    async def bouton_menu(u, c):
+        if not ok(u):
+            return
+        choix = (u.message.text or "").strip()
+        if choix == "🎬 CRÉER UN RÉCAP":
+            await recap(u, c)
+        elif choix == "🎞️ ANIMER UN MANGA":
+            await animer(u, c)
+        elif choix == "♻️ NOUVEAU PROJET":
+            await recap(u, c)
+        elif choix == "ℹ️ AIDE":
+            await aide(u, c)
+
     async def texte(u, c):
         if ok(u) and "dir" in c.user_data:
             c.user_data["infos"] += u.message.text + "\n"
@@ -753,6 +765,7 @@ def main():
     app.add_handler(CommandHandler("animer", animer))
     app.add_handler(CallbackQueryHandler(bouton, block=False))
     app.add_handler(MessageHandler(filters.PHOTO | filters.Document.IMAGE, image))
+    app.add_handler(MessageHandler(filters.Regex(r"^(🎬 CRÉER UN RÉCAP|🎞️ ANIMER UN MANGA|♻️ NOUVEAU PROJET|ℹ️ AIDE)$"), bouton_menu))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, texte))
 
     if os.getenv("PORT"):  # Render "Web Service" exige un port ouvert
