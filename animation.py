@@ -2,7 +2,7 @@ import os, json, time, base64, asyncio, subprocess, urllib.request, urllib.error
 import cv2
 
 BASE = os.getenv("AGNES_API_BASE", "https://apihub.agnes-ai.com").rstrip("/")
-TEXT_MODEL = "agnes-3.0-flash"
+TEXT_MODEL = "agnes-2.5-flash"
 VIDEO_MODEL = "agnes-video-2.5-flash"
 SECONDS = 8
 MAX_PAGES = 15
