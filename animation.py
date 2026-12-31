@@ -87,10 +87,11 @@ def generate(path, prompt, target):
         ". Preserve original manga characters and art style; animate only visible action; no captions.",
         "mode":"keyframe","first_frame":image_uri(path),"seconds":str(SECONDS),
         "size":"720P","n":1}
-    # Agnes peut temporairement refuser les créations quand sa file vidéo est pleine.
-    # Réessayer uniquement cette erreur explicite évite les doublons si une tâche a été acceptée.
+    # La file gratuite Agnes peut rester saturée longtemps. Attendre progressivement,
+    # sans renvoyer une demande qui aurait déjà été acceptée.
     job = None
-    for attempt, delay in enumerate((0, 30, 60, 90)):
+    retry_delays = (0, 30, 60, 120, 180, 180, 180, 150)  # 15 minutes maximum
+    for attempt, delay in enumerate(retry_delays):
         if delay:
             time.sleep(delay)
         try:
@@ -99,8 +100,8 @@ def generate(path, prompt, target):
         except RuntimeError as exc:
             if "video_queue_full" not in str(exc):
                 raise
-            if attempt == 3:
-                raise RuntimeError("La file vidéo Agnes est toujours pleine après 4 tentatives. Aucune vidéo n'a été lancée. Attends quelques minutes puis réessaie.")
+            if attempt == len(retry_delays) - 1:
+                raise RuntimeError("Agnes garde sa file vidéo saturée après 15 minutes d'attente. Aucune vidéo n'a été lancée. Réessaie plus tard, de préférence hors des heures de pointe.")
     if job is None:
         raise RuntimeError("Agnes n'a pas accepté la demande vidéo.")
     vid = job.get("video_id") or job.get("id") or job.get("task_id")
