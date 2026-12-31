@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - feature/mini-storm-two-modes
+      - feature/mini-storm-reply-keyboard
   pull_request:
     branches:
       - main
