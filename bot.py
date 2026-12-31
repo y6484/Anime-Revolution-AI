@@ -192,13 +192,17 @@ def clip(img, focus, mp3, mots, n, d, progress_callback=None):
         except BrokenPipeError as exc:
             pipe_error = exc
         finally:
-            watchdog.cancel()
             if p.stdin and not p.stdin.closed:
                 try:
                     p.stdin.close()
-                except BrokenPipeError:
+                except (BrokenPipeError, OSError):
                     pass
-        code = p.wait()
+        # Le watchdog reste actif jusqu'à la fin réelle de l'encodage,
+        # y compris pendant p.wait(), et pas seulement pendant l'envoi des frames.
+        try:
+            code = p.wait()
+        finally:
+            watchdog.cancel()
         ffmpeg_log.seek(0)
         detail = ffmpeg_log.read().decode("utf-8", errors="replace").strip()
         if depassement[0]:
@@ -230,9 +234,21 @@ async def creer(pages, infos, d, progression=None):
         fin_page = debut_page + largeur_page
         if progression:
             await progression(int(debut_page), f"Analyse de l'image {page_index+1}/{total_pages}")
-        page = cv2.imread(path)
+        page = cv2.imread(path, cv2.IMREAD_COLOR)
         if page is None:
             raise RuntimeError(f"Image illisible : {os.path.basename(path)}")
+        # Optimisation mémoire inspirée du nouveau moteur : réduire uniquement
+        # les pages géantes avant analyse. 2200 px conserve assez de détails
+        # pour reconnaître les cases, sans charger des images démesurées.
+        ph, pw = page.shape[:2]
+        max_side = 2200
+        if max(ph, pw) > max_side:
+            ratio = max_side / max(ph, pw)
+            nw, nh = max(1, int(pw * ratio)), max(1, int(ph * ratio))
+            reduced = cv2.resize(page, (nw, nh), interpolation=cv2.INTER_AREA)
+            del page
+            page = reduced
+        gc.collect()
         for essai in range(4):
             try:
                 cases = await asyncio.to_thread(analyser, page, infos, histoire)
