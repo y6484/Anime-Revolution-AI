@@ -83,10 +83,26 @@ def scene(path, infos, history):
     return result
 
 def generate(path, prompt, target):
-    job = api(BASE + "/v1/videos", {"model":VIDEO_MODEL,"prompt":prompt +
+    payload = {"model":VIDEO_MODEL,"prompt":prompt +
         ". Preserve original manga characters and art style; animate only visible action; no captions.",
         "mode":"keyframe","first_frame":image_uri(path),"seconds":str(SECONDS),
-        "size":"720P","n":1})
+        "size":"720P","n":1}
+    # Agnes peut temporairement refuser les créations quand sa file vidéo est pleine.
+    # Réessayer uniquement cette erreur explicite évite les doublons si une tâche a été acceptée.
+    job = None
+    for attempt, delay in enumerate((0, 30, 60, 90)):
+        if delay:
+            time.sleep(delay)
+        try:
+            job = api(BASE + "/v1/videos", payload, timeout=180)
+            break
+        except RuntimeError as exc:
+            if "video_queue_full" not in str(exc):
+                raise
+            if attempt == 3:
+                raise RuntimeError("La file vidéo Agnes est toujours pleine après 4 tentatives. Aucune vidéo n'a été lancée. Attends quelques minutes puis réessaie.")
+    if job is None:
+        raise RuntimeError("Agnes n'a pas accepté la demande vidéo.")
     vid = job.get("video_id") or job.get("id") or job.get("task_id")
     if not vid: raise RuntimeError("Agnes n'a pas retourné de video_id.")
     deadline, wait = time.time()+1200, 15
