@@ -3,7 +3,7 @@ name: Python syntax check
 on:
   push:
     branches:
-      - feature/mini-storm-animer
+      - feature/mini-storm-two-modes
   pull_request:
     branches:
       - main
@@ -17,4 +17,4 @@ jobs:
         with:
           python-version: "3.12"
       - name: Compile bot modules
-        run: python -m py_compile bot.py animation.py
+        run: python -m py_compile bot.py animation.py colorization.py
