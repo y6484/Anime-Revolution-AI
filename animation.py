@@ -64,7 +64,7 @@ def generate(path, prompt, target):
     job = api(BASE + "/v1/videos", {"model":VIDEO_MODEL,"prompt":prompt +
         ". Preserve original manga characters and art style; animate only visible action; no captions.",
         "mode":"keyframe","first_frame":image_uri(path),"seconds":str(SECONDS),
-        "size":"720P","aspect_ratio":"9:16","n":1})
+        "size":"720P","n":1})
     vid = job.get("video_id") or job.get("id") or job.get("task_id")
     if not vid: raise RuntimeError("Agnes n'a pas retourné de video_id.")
     deadline, wait = time.time()+1200, 15
