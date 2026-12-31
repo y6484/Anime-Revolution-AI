@@ -124,35 +124,30 @@ def attach(video, audio, target):
         "-c:a","aac","-b:a","96k","-af","apad","-t",str(SECONDS),target],check=True)
 
 def assemble(clips, folder, music):
-    listing = os.path.join(folder,"clips.txt")
-    with open(listing,"w") as f:
-        for p in clips: f.write("file '" + os.path.abspath(p).replace("'","'\\''") + "'\n")
-    joined = os.path.join(folder,"animation_joined.mp4")
-    subprocess.run(["ffmpeg","-v","error","-y","-f","concat","-safe","0","-i",listing,
-        "-c:v","libx264","-preset","ultrafast","-crf","25","-threads","1","-c:a","aac","-b:a","96k",joined],check=True)
-    if music and os.path.isfile(music):
-        final = os.path.join(folder,"animation_final.mp4")
-        filt = "[1:a]volume=0.13[bg];[0:a][bg]amix=inputs=2:duration=first:normalize=0[a]"
-        try:
-            subprocess.run(["ffmpeg","-v","error","-y","-i",joined,"-stream_loop","-1","-i",music,
-                "-filter_complex",filt,"-map","0:v:0","-map","[a]","-c:v","copy","-c:a","aac","-shortest",final],check=True)
-            return final
-        except subprocess.CalledProcessError: pass
+    listing = os.path.join(folder, "clips.txt")
+    with open(listing, "w") as f:
+        for path in clips:
+            f.write("file '" + os.path.abspath(path).replace("'", "'\\''") + "'\n")
+    joined = os.path.join(folder, "animation_joined.mp4")
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "concat", "-safe", "0",
+        "-i", listing, "-c:v", "libx264", "-preset", "ultrafast", "-crf", "25",
+        "-threads", "1", "-c:a", "aac", "-b:a", "96k", joined], check=True)
     result = joined
     if music and os.path.isfile(music):
-        final = os.path.join(folder,"animation_final.mp4")
+        final = os.path.join(folder, "animation_final.mp4")
         filt = "[1:a]volume=0.13[bg];[0:a][bg]amix=inputs=2:duration=first:normalize=0[a]"
         try:
-            subprocess.run(["ffmpeg","-v","error","-y","-i",joined,"-stream_loop","-1","-i",music,
-                "-filter_complex",filt,"-map","0:v:0","-map","[a]","-c:v","copy","-c:a","aac","-shortest",final],check=True)
+            subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", joined, "-stream_loop", "-1",
+                "-i", music, "-filter_complex", filt, "-map", "0:v:0", "-map", "[a]",
+                "-c:v", "copy", "-c:a", "aac", "-shortest", final], check=True)
             result = final
         except subprocess.CalledProcessError:
             pass
     if os.path.getsize(result) > 46000000:
-        compact = os.path.join(folder,"animation_telegram.mp4")
-        subprocess.run(["ffmpeg","-v","error","-y","-i",result,"-b:v","2400k","-maxrate","2400k",
-            "-bufsize","4800k","-b:a","96k","-c:v","libx264","-preset","ultrafast",
-            "-threads","1",compact],check=True)
+        compact = os.path.join(folder, "animation_telegram.mp4")
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", result, "-b:v", "2400k",
+            "-maxrate", "2400k", "-bufsize", "4800k", "-b:a", "96k",
+            "-c:v", "libx264", "-preset", "ultrafast", "-threads", "1", compact], check=True)
         result = compact
     return result
 
