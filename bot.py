@@ -423,6 +423,7 @@ def main():
     def ok(u): return not owner or str(u.effective_user.id) == owner
     menu = K([
         [B("🎬  CRÉER UN RÉCAP", callback_data="new")],
+        [B("🌍  ANIMER UN MANGA", callback_data="anim_new")],
         [B("❓  AIDE", callback_data="help")]
     ])
     fin = K([
@@ -464,7 +465,76 @@ def main():
         await q.answer()
         if not ok(u): return
         if q.data == "home":
-            await q.message.reply_text("👑 ANIME RÉVOLUTION AI — MENU PRINCIPAL", reply_markup=menu)
+            await q.message.reply_text("👑 MINI STORM — MENU PRINCIPAL", reply_markup=menu)
+            return
+        if q.data == "anim_new":
+            vider(c)
+            c.user_data.update(dir=tempfile.mkdtemp(prefix="mini_storm_animation_"),
+                               pages=[], infos="", mode="animation")
+            await q.message.reply_text(
+                "🌍 MINI STORM — STUDIO D'ANIMATION\\n"
+                "━━━━━━━━━━━━━━━━━━\\n"
+                "📥 Envoie jusqu'à 15 pages dans l'ordre.\\n"
+                "🗣️ Tu peux préciser la langue (français, anglais, arabe...).\\n"
+                "🎭 Agnes prépare les dialogues et la narration.\\n"
+                "⏱️ Durée maximale : 2 minutes.\\n"
+                "💡 Envoie les pages en fichier pour préserver la qualité.",
+                reply_markup=K([[B("🎞️ CRÉER L'ANIMATION", callback_data="anim_go")],
+                                [B("🗑️ SUPPRIMER LA SESSION", callback_data="anim_delete")],
+                                [B("🏠 MENU PRINCIPAL", callback_data="home")]])
+            )
+            return
+        if q.data == "anim_delete":
+            vider(c)
+            await q.message.reply_text("🗑️ Session d'animation supprimée.", reply_markup=menu)
+            return
+        if q.data == "anim_go":
+            pages = c.user_data.get("pages", [])
+            d = c.user_data.get("dir")
+            if not pages or not d:
+                await q.message.reply_text("Envoie d'abord les pages de ton manga 📸")
+                return
+            if len(pages) > 15:
+                await q.message.reply_text("Maximum 15 pages par animation (2 minutes).")
+                return
+            infos = c.user_data.get("infos", "")
+            c.user_data.clear()
+            progress_msg = await q.message.reply_text("🌍 MINI STORM — ANIMATION\\n⏳ Préparation avec Agnes...")
+            last_pct = [-1]
+            async def anim_progress(pct, phase):
+                pct = max(1, min(97, int(pct)))
+                if pct == last_pct[0]:
+                    return
+                last_pct[0] = pct
+                bar = "█" * (pct // 5) + "░" * (20 - pct // 5)
+                try:
+                    await progress_msg.edit_text(
+                        "🌍 MINI STORM — ANIMATION\\n"
+                        f"⚡ {pct}%\\n{bar}\\n🔄 {phase}"
+                    )
+                except Exception as exc:
+                    print("ANIMATION PROGRESS:", repr(exc), flush=True)
+            success = False
+            try:
+                async with verrou:
+                    from animation import creer_animation
+                    music = await asyncio.to_thread(choisir_musique)
+                    video = await creer_animation([p for _, p in sorted(pages)], infos, d,
+                                                  anim_progress, music)
+                await anim_progress(97, "Envoi de la vidéo sur Telegram...")
+                with open(video, "rb") as stream:
+                    await q.message.reply_video(stream, width=720, height=1280,
+                        supports_streaming=True, reply_markup=menu,
+                        read_timeout=600, write_timeout=600)
+                success = True
+                await anim_progress(100, "Animation envoyée avec succès !")
+                asyncio.create_task(supprimer_apres_deux_heures(d))
+            except Exception as exc:
+                print("ERREUR ANIMATION:", repr(exc), flush=True)
+                await q.message.reply_text("❌ Animation impossible : " + str(exc)[:350], reply_markup=menu)
+            finally:
+                if not success:
+                    shutil.rmtree(d, ignore_errors=True)
             return
         if q.data == "help":
             await q.message.reply_text(
@@ -569,7 +639,7 @@ def main():
         """Au redémarrage, supprime les anciens dossiers de rendu restés sur le disque."""
         racine = tempfile.gettempdir()
         for nom in os.listdir(racine):
-            if not nom.startswith("anime_revolution_"):
+            if not nom.startswith(("anime_revolution_", "mini_storm_animation_")):
                 continue
             chemin = os.path.join(racine, nom)
             if os.path.isdir(chemin):
@@ -604,12 +674,19 @@ def main():
         if not image_valide:
             await m.reply_text("❌ Image illisible (JPG ou PNG).")
             return
+        if c.user_data.get("mode") == "animation" and len(c.user_data["pages"]) >= 15:
+            os.remove(path)
+            await m.reply_text("⏱️ Limite de 15 pages atteinte (2 minutes maximum).")
+            return
         c.user_data["pages"].append((m.message_id, path))
         # Un seul clavier d'action pour la session : pas de boutons répétés à chaque image.
+        clavier = K([[B("🎞️ CRÉER L'ANIMATION", callback_data="anim_go")],
+                     [B("🗑️ SUPPRIMER LA SESSION", callback_data="anim_delete")],
+                     [B("🏠 MENU PRINCIPAL", callback_data="home")]]) if c.user_data.get("mode") == "animation" else fin
         if len(c.user_data["pages"]) == 1:
-            await m.reply_text("✅ Première image reçue. Continue à envoyer les pages, puis lance la création.", reply_markup=fin)
+            await m.reply_text("✅ Première image reçue. Continue à envoyer les pages, puis lance la création.", reply_markup=clavier)
         else:
-            await m.reply_text(f"✅ Image {len(c.user_data['pages'])} reçue.")
+            await m.reply_text(f"✅ Image {len(c.user_data['pages'])} reçue.", reply_markup=clavier)
 
     async def texte(u, c):
         if ok(u) and "dir" in c.user_data:
@@ -623,10 +700,31 @@ def main():
         await application.bot.set_my_commands([
             BotCommand("start", "1 • Ouvrir le studio"),
             BotCommand("aide", "2 • Voir le guide d'utilisation"),
+            BotCommand("animer", "Créer une animation manga avec Agnes"),
         ])
     app.post_init = configurer_commandes
+    async def animer(u: Update, c):
+        if not ok(u):
+            return
+        vider(c)
+        c.user_data.update(dir=tempfile.mkdtemp(prefix="mini_storm_animation_"),
+                           pages=[], infos="", mode="animation")
+        await u.message.reply_text(
+            "🌍 MINI STORM — STUDIO D'ANIMATION\\n"
+            "━━━━━━━━━━━━━━━━━━\\n"
+            "📥 Envoie jusqu'à 15 pages dans l'ordre.\\n"
+            "🗣️ Précise la langue si tu le souhaites.\\n"
+            "🎭 Agnes prépare dialogues et narration.\\n"
+            "⏱️ Maximum 2 minutes par vidéo.\\n"
+            "💡 Envoie les pages en fichier pour préserver la qualité.",
+            reply_markup=K([[B("🎞️ CRÉER L'ANIMATION", callback_data="anim_go")],
+                            [B("🗑️ SUPPRIMER LA SESSION", callback_data="anim_delete")],
+                            [B("🏠 MENU PRINCIPAL", callback_data="home")]])
+        )
+
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler("aide", aide))
+    app.add_handler(CommandHandler("animer", animer))
     app.add_handler(CallbackQueryHandler(bouton, block=False))
     app.add_handler(MessageHandler(filters.PHOTO | filters.Document.IMAGE, image))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, texte))
