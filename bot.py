@@ -1,4 +1,4 @@
-import os, re, json, asyncio, subprocess, tempfile, shutil, threading, gc
+import os, re, json, asyncio, subprocess, tempfile, shutil, threading, gc, random, urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import cv2, numpy as np
 
@@ -90,7 +90,7 @@ def preparer(page, case):
     fy, fx = case.get("focus", [500, 500])
     return clean, (fx*w/1000 - x0, fy*h/1000 - y0)
 
-def cadre(img, focus, z):
+def cadre(img, focus, z, fond_large=None):
     """Image 1080x1920 avec zoom z centré sur le point important."""
     h, w = img.shape[:2]
     if w/h > 1.1:  # case très large : fond flou, sans couper les visages
@@ -99,8 +99,11 @@ def cadre(img, focus, z):
         center = img[:, left:right]
         if center.size == 0:
             center = img
-        bg = cadre(center, (center.shape[1]/2, h/2), 1.0)
-        bg = (cv2.GaussianBlur(bg, (0, 0), 25) * 0.5).astype(np.uint8)
+        if fond_large is None:
+            bg = cadre(center, (center.shape[1]/2, h/2), 1.0)
+            bg = (cv2.GaussianBlur(bg, (0, 0), 25) * 0.5).astype(np.uint8)
+        else:
+            bg = fond_large.copy()
         s = W / min(w, h*1.35) * z
         M = np.float32([[s, 0, W/2 - s*np.clip(focus[0], W/2/s, max(W/2/s, w-W/2/s))],
                         [0, s, H/2 - s*h/2]])
@@ -179,11 +182,20 @@ def clip(img, focus, mp3, mots, n, d, progress_callback=None):
         watchdog = threading.Timer(360, lambda: (depassement.__setitem__(0, True), p.kill() if p.poll() is None else None))
         watchdog.daemon = True
         watchdog.start()
+        fond_large = None
+        if img.shape[1] / max(1, img.shape[0]) > 1.1:
+            ih, iw = img.shape[:2]
+            left = max(0, int(iw/2-ih*0.28))
+            right = min(iw, int(iw/2+ih*0.28))
+            center = img[:, left:right]
+            if center.size:
+                fond_large = cadre(center, (center.shape[1]/2, ih/2), 1.0)
+                fond_large = (cv2.GaussianBlur(fond_large, (0, 0), 25) * 0.5).astype(np.uint8)
         try:
             for i in range(frames):
                 k = i / max(1, frames-1)
                 z = 1.0 + 0.14*k if n % 2 == 0 else 1.14 - 0.14*k
-                frame = cadre(img, focus, z)
+                frame = cadre(img, focus, z, fond_large)
                 # memoryview évite de dupliquer chaque image en bytes avant l'envoi à FFmpeg.
                 p.stdin.write(memoryview(frame))
                 del frame
@@ -212,17 +224,107 @@ def clip(img, focus, mp3, mots, n, d, progress_callback=None):
             raise RuntimeError(f"Échec FFmpeg (code {code}) : {cause}")
     return out
 
-def assembler(clips, d):
+def choisir_musique():
+    """Télécharge et met en cache une piste dont la fiche IA indique le domaine public."""
+    data_dir = os.getenv("DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
+    cache = os.getenv("MUSIC_CACHE_DIR", os.path.join(data_dir, "music"))
+    os.makedirs(cache, exist_ok=True)
+    pistes = [os.path.join(cache, n) for n in os.listdir(cache) if n.lower().endswith(".mp3")]
+    # Une nouvelle piste est ajoutée progressivement, sans retélécharger les anciennes.
+    if len(pistes) < 12:
+        try:
+            query = 'mediatype:audio AND (licenseurl:http*publicdomain* OR licenseurl:http*zero*) AND (subject:music OR title:music)'
+            params = urllib.parse.urlencode({
+                "q": query, "fl[]": ["identifier", "title", "licenseurl"],
+                "rows": "35", "output": "json"
+            }, doseq=True)
+            req = urllib.request.Request(
+                "https://archive.org/advancedsearch.php?" + params,
+                headers={"User-Agent": "MiniStormRecapBot/1.0 (music-library)"})
+            with urllib.request.urlopen(req, timeout=15) as response:
+                docs = json.loads(response.read(2_000_000).decode("utf-8")).get("response", {}).get("docs", [])
+            random.shuffle(docs)
+            for doc in docs:
+                ident = doc.get("identifier", "")
+                licence = str(doc.get("licenseurl", "")).lower()
+                if not ident or not ("publicdomain" in licence or "zero" in licence):
+                    continue
+                meta_req = urllib.request.Request(
+                    f"https://archive.org/metadata/{urllib.parse.quote(ident)}",
+                    headers={"User-Agent": "MiniStormRecapBot/1.0"})
+                with urllib.request.urlopen(meta_req, timeout=15) as response:
+                    meta = json.loads(response.read(2_000_000).decode("utf-8"))
+                meta_licence = str(meta.get("metadata", {}).get("licenseurl", "")).lower()
+                if not ("publicdomain" in meta_licence or "zero" in meta_licence):
+                    continue
+                files = [x for x in meta.get("files", [])
+                         if str(x.get("name", "")).lower().endswith(".mp3")
+                         and int(x.get("size", 0) or 0) <= 25_000_000
+                         and float(x.get("length", 0) or 0) >= 45]
+                if not files:
+                    continue
+                track = random.choice(files)
+                filename = os.path.basename(track["name"])
+                destination = os.path.join(cache, re.sub(r"[^A-Za-z0-9._-]", "_", ident + "_" + filename))
+                if os.path.exists(destination) and os.path.getsize(destination) > 100_000:
+                    pistes.append(destination)
+                    break
+                url = "https://archive.org/download/" + urllib.parse.quote(ident) + "/" + urllib.parse.quote(track["name"])
+                download_req = urllib.request.Request(url, headers={"User-Agent": "MiniStormRecapBot/1.0"})
+                with urllib.request.urlopen(download_req, timeout=30) as response, open(destination + ".part", "wb") as output:
+                    total = 0
+                    while True:
+                        chunk = response.read(256 * 1024)
+                        if not chunk:
+                            break
+                        total += len(chunk)
+                        if total > 25_000_000:
+                            raise RuntimeError("Piste audio trop volumineuse")
+                        output.write(chunk)
+                os.replace(destination + ".part", destination)
+                if os.path.getsize(destination) > 100_000:
+                    pistes.append(destination)
+                    print("MUSIQUE AJOUTÉE:", doc.get("title", ident), flush=True)
+                    break
+                os.remove(destination)
+        except Exception as exc:
+            print("BIBLIOTHÈQUE MUSICALE:", repr(exc), flush=True)
+            try:
+                for name in os.listdir(cache):
+                    if name.endswith(".part"):
+                        os.remove(os.path.join(cache, name))
+            except OSError:
+                pass
+    pistes = [p for p in pistes if os.path.isfile(p) and os.path.getsize(p) > 100_000]
+    return random.choice(pistes) if pistes else None
+
+
+def assembler(clips, d, musique=None):
     with open(f"{d}/liste.txt", "w") as f:
         f.writelines(f"file '{os.path.abspath(c)}'\n" for c in clips)
     out = f"{d}/video.mp4"
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "concat", "-safe", "0",
                     "-i", f"{d}/liste.txt", "-c", "copy", out], check=True)
-    if os.path.getsize(out) > 49e6:  # limite Telegram : 50 Mo
-        kb = int(45e6*8/duree(out)/1000) - 100
+    if os.path.getsize(out) > 46e6:  # réserve pour la musique sous la limite Telegram
+        kb = max(450, int(42e6*8/duree(out)/1000) - 100)
         subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", out, "-b:v", f"{kb}k",
                         "-b:a", "96k", f"{d}/petit.mp4"], check=True)
         out = f"{d}/petit.mp4"
+    if musique:
+        mix = f"{d}/video_musique.mp4"
+        base = ["ffmpeg", "-v", "error", "-y", "-i", out, "-stream_loop", "-1", "-i", musique]
+        # Le sidechain baisse automatiquement la musique quand la narration parle.
+        filtre = "[1:a]volume=0.22[bg];[bg][0:a]sidechaincompress=threshold=0.025:ratio=8:attack=20:release=350[duck];[0:a][duck]amix=inputs=2:duration=first:dropout_transition=2:normalize=0,alimiter=limit=0.95[a]"
+        cmd = base + ["-filter_complex", filtre, "-map", "0:v:0", "-map", "[a]",
+                      "-c:v", "copy", "-c:a", "aac", "-b:a", "96k", "-shortest", mix]
+        try:
+            subprocess.run(cmd, check=True)
+        except subprocess.CalledProcessError:
+            # Compatibilité avec les builds FFmpeg sans sidechaincompress.
+            filtre_simple = "[1:a]volume=0.12[bg];[0:a][bg]amix=inputs=2:duration=first:dropout_transition=2:normalize=0[a]"
+            subprocess.run(base + ["-filter_complex", filtre_simple, "-map", "0:v:0", "-map", "[a]",
+                                   "-c:v", "copy", "-c:a", "aac", "-b:a", "96k", "-shortest", mix], check=True)
+        out = mix
     return out
 
 async def creer(pages, infos, d, progression=None):
@@ -302,8 +404,11 @@ async def creer(pages, infos, d, progression=None):
     if not clips:
         raise RuntimeError("Aucune case trouvée dans ces images.")
     if progression:
-        await progression(90, "Assemblage des séquences...")
-    video = await asyncio.to_thread(assembler, clips, d)
+        await progression(88, "Recherche d'une musique libre de droits...")
+    musique = await asyncio.to_thread(choisir_musique)
+    if progression:
+        await progression(90, "Assemblage et mixage audio...")
+    video = await asyncio.to_thread(assembler, clips, d, musique)
     if progression:
         await progression(95, "Vidéo prête — préparation de l'envoi Telegram")
     return video
