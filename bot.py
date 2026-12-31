@@ -432,6 +432,25 @@ def main():
         [B("🏠  MENU PRINCIPAL", callback_data="home")]
     ])
 
+    async def ouvrir_recap(message, c):
+        vider(c)
+        c.user_data.update(dir=tempfile.mkdtemp(prefix="anime_revolution_"),
+                           pages=[], infos="", mode="recap")
+        await message.reply_text(
+            "📚 MINI STORM — STUDIO DE RÉCAPITULATIF\\n"
+            "━━━━━━━━━━━━━━━━━━\\n"
+            "📥 Envoie les pages dans l'ordre.\\n"
+            "🎨 Les pages noir et blanc pourront être colorisées par Agnes si la clé est configurée.\\n"
+            "🌈 Les pages déjà en couleur seront conservées.\\n"
+            "🎙️ Ajoute le titre et les noms des personnages.\\n"
+            "🎬 Le moteur crée ensuite le récapitulatif vidéo habituel.",
+            reply_markup=fin
+        )
+
+    async def recap(u: Update, c):
+        if ok(u):
+            await ouvrir_recap(u.message, c)
+
     async def start(u: Update, c):
         if ok(u):
             # Supprime l'ancien clavier persistant d'une version précédente.
@@ -552,17 +571,7 @@ def main():
             await q.message.reply_text("🗑️ Session supprimée. Tu peux commencer un nouveau récap.", reply_markup=menu)
             return
         if q.data == "new":
-            vider(c)
-            c.user_data.update(dir=tempfile.mkdtemp(prefix="anime_revolution_"), pages=[], infos="")
-            await q.message.reply_text(
-                "📥 SESSION DE CRÉATION OUVERTE\\n"
-                "━━━━━━━━━━━━━━━━━━\\n"
-                "1️⃣ Envoie toutes les pages dans l'ordre.\\n"
-                "2️⃣ Ajoute le titre et les noms des personnages.\\n"
-                "3️⃣ Appuie sur 🚀 LANCER LA CRÉATION.\\n\\n"
-                "💡 Envoie les images en fichier pour préserver leur qualité.",
-                reply_markup=fin
-            )
+            await ouvrir_recap(q.message, c)
             return
         pages, d = c.user_data.get("pages"), c.user_data.get("dir")
         if not pages:
@@ -603,8 +612,23 @@ def main():
         succes = False
         try:
             async with verrou:
-                await progression(3, "Démarrage du moteur de création...")
-                video = await creer([p for _, p in sorted(pages)], infos, d, progression)
+                await progression(2, "Vérification des couleurs des pages...")
+                pages_recap = [p for _, p in sorted(pages)]
+                if os.getenv("AGNES_API_KEY", "").strip():
+                    from colorization import coloriser_page
+                    pages_preparees = []
+                    for index, original in enumerate(pages_recap, 1):
+                        await progression(3 + int(index * 6 / max(1, len(pages_recap))),
+                                           f"Vérification / colorisation — page {index}/{len(pages_recap)}")
+                        destination = os.path.join(d, f"page_colorisee_{index}.png")
+                        prepared = await asyncio.to_thread(coloriser_page, original, destination)
+                        pages_preparees.append(prepared or original)
+                    pages_recap = pages_preparees
+                else:
+                    await progression(9, "Clé Agnes absente : pages originales conservées.")
+                async def progression_rendu(pct, phase):
+                    await progression(10 + int(max(0, min(97, pct)) * 0.88), phase)
+                video = await creer(pages_recap, infos, d, progression_rendu)
             await progression(97, "Envoi de la vidéo dans Telegram...")
             with open(video, "rb") as f:
                 await q.message.reply_video(f, width=W, height=H, supports_streaming=True,
@@ -698,9 +722,10 @@ def main():
     # Menu natif Telegram : seuls /start et /aide sont publiés, dans cet ordre.
     async def configurer_commandes(application):
         await application.bot.set_my_commands([
-            BotCommand("start", "1 • Ouvrir le studio"),
-            BotCommand("aide", "2 • Voir le guide d'utilisation"),
-            BotCommand("animer", "Créer une animation manga avec Agnes"),
+            BotCommand("start", "Ouvrir Mini Storm"),
+            BotCommand("recap", "Créer un manga récapitulatif"),
+            BotCommand("animer", "Créer une animation manga"),
+            BotCommand("aide", "Voir le guide d'utilisation"),
         ])
     app.post_init = configurer_commandes
     async def animer(u: Update, c):
@@ -723,6 +748,7 @@ def main():
         )
 
     app.add_handler(CommandHandler("start", start))
+    app.add_handler(CommandHandler("recap", recap))
     app.add_handler(CommandHandler("aide", aide))
     app.add_handler(CommandHandler("animer", animer))
     app.add_handler(CallbackQueryHandler(bouton, block=False))
