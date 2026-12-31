@@ -174,6 +174,11 @@ def clip(img, focus, mp3, mots, n, d, progress_callback=None):
             "-bufsize", "4M", "-pix_fmt", "yuv420p", "-c:a", "aac", "-ar", "44100", "-t",
             str(frames/FPS), out], stdin=subprocess.PIPE, stderr=ffmpeg_log)
         pipe_error = None
+        depassement = [False]
+        # Le watchdog tue FFmpeg s'il ne consomme plus les images et bloque l'écriture.
+        watchdog = threading.Timer(360, lambda: (depassement.__setitem__(0, True), p.kill() if p.poll() is None else None))
+        watchdog.daemon = True
+        watchdog.start()
         try:
             for i in range(frames):
                 k = i / max(1, frames-1)
@@ -187,6 +192,7 @@ def clip(img, focus, mp3, mots, n, d, progress_callback=None):
         except BrokenPipeError as exc:
             pipe_error = exc
         finally:
+            watchdog.cancel()
             if p.stdin and not p.stdin.closed:
                 try:
                     p.stdin.close()
@@ -195,6 +201,8 @@ def clip(img, focus, mp3, mots, n, d, progress_callback=None):
         code = p.wait()
         ffmpeg_log.seek(0)
         detail = ffmpeg_log.read().decode("utf-8", errors="replace").strip()
+        if depassement[0]:
+            raise RuntimeError("Montage interrompu : FFmpeg est resté bloqué plus de 6 minutes. Relance une création ; les fichiers temporaires seront nettoyés.")
         if code != 0 or pipe_error:
             cause = detail[-1800:] if detail else "FFmpeg s'est arrêté avant la fin du rendu (aucun détail fourni)."
             raise RuntimeError(f"Échec FFmpeg (code {code}) : {cause}")
