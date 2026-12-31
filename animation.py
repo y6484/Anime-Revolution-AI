@@ -138,7 +138,23 @@ def assemble(clips, folder, music):
                 "-filter_complex",filt,"-map","0:v:0","-map","[a]","-c:v","copy","-c:a","aac","-shortest",final],check=True)
             return final
         except subprocess.CalledProcessError: pass
-    return joined
+    result = joined
+    if music and os.path.isfile(music):
+        final = os.path.join(folder,"animation_final.mp4")
+        filt = "[1:a]volume=0.13[bg];[0:a][bg]amix=inputs=2:duration=first:normalize=0[a]"
+        try:
+            subprocess.run(["ffmpeg","-v","error","-y","-i",joined,"-stream_loop","-1","-i",music,
+                "-filter_complex",filt,"-map","0:v:0","-map","[a]","-c:v","copy","-c:a","aac","-shortest",final],check=True)
+            result = final
+        except subprocess.CalledProcessError:
+            pass
+    if os.path.getsize(result) > 46000000:
+        compact = os.path.join(folder,"animation_telegram.mp4")
+        subprocess.run(["ffmpeg","-v","error","-y","-i",result,"-b:v","2400k","-maxrate","2400k",
+            "-bufsize","4800k","-b:a","96k","-c:v","libx264","-preset","ultrafast",
+            "-threads","1",compact],check=True)
+        result = compact
+    return result
 
 async def creer_animation(pages, infos, folder, progression=None, music=None):
     if not os.getenv("AGNES_API_KEY","").strip():
