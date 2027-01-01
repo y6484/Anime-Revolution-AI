@@ -60,9 +60,23 @@ def scene(path, infos, history):
         "vêtements, décor et style. narration: une phrase courte. dialogues: 0 à 2 objets "
         "{speaker,text,voice}, voice male ou female, fidèles aux bulles lisibles. "
         "Si aucune bulle lisible, dialogues vide. Tout doit être prononcé en moins de 7 secondes.")
-    data = api(BASE + "/v1/chat/completions", {"model": TEXT_MODEL, "messages": [{"role":"user","content":[
+    request = {"messages": [{"role":"user","content":[
         {"type":"text","text":prompt},{"type":"image_url","image_url":{"url":image_uri(path)}}]}],
-        "temperature":0.3,"max_tokens":600})
+        "temperature":0.3,"max_tokens":600}
+    try:
+        data = api(BASE + "/v1/chat/completions", {"model": TEXT_MODEL, **request})
+    except RuntimeError as exc:
+        # Si le canal Agnes 2.5 est indisponible, utiliser le modèle vision
+        # 2.0 compatible. Ne basculer que sur cette erreur de disponibilité.
+        message = str(exc).lower()
+        unavailable = ("get_channel_failed" in message or
+                       ("temporarily unavailable" in message and "agnes-2.5-flash" in message))
+        if not unavailable:
+            raise
+        try:
+            data = api(BASE + "/v1/chat/completions", {"model": "agnes-2.0-flash", **request})
+        except RuntimeError as fallback_exc:
+            raise RuntimeError("Agnes Vision 2.5 est indisponible et le modèle de secours 2.0 a également échoué : " + str(fallback_exc)[:260])
     try:
         raw = data["choices"][0]["message"]["content"]
     except (KeyError, IndexError, TypeError):
