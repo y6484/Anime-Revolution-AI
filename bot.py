@@ -18,9 +18,13 @@ Réponds UNIQUEMENT en JSON : {{"cases":[{{"box":[ymin,xmin,ymax,xmax],"focus":[
 Coordonnées de 0 à 1000 sur la page entière. focus = visage ou action principale.
 textes = toutes les bulles, cadres de texte et onomatopées.
 narration = 1 ou 2 phrases courtes qui racontent l'action et le dialogue (sans les lire mot à mot).
-Nomme les personnages par leur NOM (ex : « Boruto »), jamais « le gars aux cheveux noirs ».
-Utilise d'abord les infos de l'utilisateur, puis les noms lus dans les bulles ou reconnus avec certitude.
-Si tu n'es pas sûr, n'invente pas de nom : dis « un inconnu ».
+RÈGLE PRIORITAIRE SUR LES PERSONNAGES :
+- Dès qu'un personnage est identifiable par les informations de l'utilisateur, le manga ou un nom clairement lisible, utilise son NOM exact.
+- Répète le nom du personnage dans CHAQUE phrase où il agit ou parle ; évite « il », « elle », « lui », « le héros » et les descriptions vagues.
+- Si plusieurs personnages sont présents, distingue-les par leurs noms et attribue correctement chaque action et chaque dialogue.
+- N'invente JAMAIS un nom. Si son identité reste incertaine, écris « le personnage » plutôt qu'un faux nom.
+- Les noms fournis par l'utilisateur sont prioritaires ; conserve leur orthographe.
+La narration doit rester fidèle aux cases : aucune action, émotion ou parole inventée.
 Ignore les pages de crédits ou de publicité : {{"cases":[]}}."""
 
 def analyser(page, infos, avant):
@@ -147,7 +151,7 @@ PlayResY: 1920
 
 [V4+ Styles]
 Format: Name,Fontname,Fontsize,PrimaryColour,OutlineColour,BackColour,Bold,BorderStyle,Outline,Shadow,Alignment,MarginL,MarginR,MarginV
-Style: S,DejaVu Sans,92,&H00FFFFFF,&H00000000,&H80000000,-1,1,8,3,2,50,50,520
+Style: S,DejaVu Sans,60,&H00FFFFFF,&H00000000,&H80000000,-1,1,4,1,2,70,70,300
 
 [Events]
 Format: Layer,Start,End,Style,Text
@@ -176,8 +180,8 @@ def clip(img, focus, mp3, mots, n, d, progress_callback=None):
             "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-", "-i", mp3, "-vf", f"ass={d}/{n}.ass",
             "-af", "apad", "-c:v", "libx264", "-threads", "1", "-preset", "ultrafast", "-tune", "zerolatency",
             "-x264-params", "rc-lookahead=0:sync-lookahead=0:bframes=0:ref=1:mbtree=0",
-            "-crf", "27", "-maxrate", "2M",
-            "-bufsize", "4M", "-pix_fmt", "yuv420p", "-c:a", "aac", "-ar", "44100", "-t",
+            "-crf", "25", "-maxrate", "4M",
+            "-bufsize", "8M", "-pix_fmt", "yuv420p", "-c:a", "aac", "-ar", "44100", "-t",
             str(frames/FPS), out], stdin=subprocess.PIPE, stderr=ffmpeg_log)
         pipe_error = None
         depassement = [False]
@@ -197,7 +201,7 @@ def clip(img, focus, mp3, mots, n, d, progress_callback=None):
         try:
             for i in range(frames):
                 k = i / max(1, frames-1)
-                z = 1.0 + 0.14*k if n % 2 == 0 else 1.14 - 0.14*k
+                z = 1.0 + 0.08*k
                 frame = cadre(img, focus, z, fond_large)
                 # memoryview évite de dupliquer chaque image en bytes avant l'envoi à FFmpeg.
                 p.stdin.write(memoryview(frame))
