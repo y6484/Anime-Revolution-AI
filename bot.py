@@ -5,7 +5,7 @@ import cv2, numpy as np
 # Limite les threads internes OpenCV pour réduire les buffers RAM simultanés.
 cv2.setNumThreads(1)
 
-W, H, FPS = 1080, 1920, 30
+W, H, FPS = 720, 1280, 30
 MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
 VOICE = os.getenv("VOICE", "fr-FR-HenriNeural")   # voix d'homme
 
@@ -144,14 +144,14 @@ def ts(t):
 
 def ass(mots, path):
     """Gros sous-titres : 3 mots, le mot prononcé en jaune."""
-    out = """[Script Info]
+    out = f"""[Script Info]
 ScriptType: v4.00+
-PlayResX: 1080
-PlayResY: 1920
+PlayResX: {W}
+PlayResY: {H}
 
 [V4+ Styles]
 Format: Name,Fontname,Fontsize,PrimaryColour,OutlineColour,BackColour,Bold,BorderStyle,Outline,Shadow,Alignment,MarginL,MarginR,MarginV
-Style: S,DejaVu Sans,60,&H00FFFFFF,&H00000000,&H80000000,-1,1,4,1,2,70,70,300
+Style: S,DejaVu Sans,42,&H00FFFFFF,&H00000000,&H80000000,-1,1,3,1,2,55,55,210
 
 [Events]
 Format: Layer,Start,End,Style,Text
@@ -176,12 +176,12 @@ def clip(img, focus, mp3, mots, n, d, progress_callback=None):
     out = f"{d}/{n}.mp4"
     # Capturer l'erreur FFmpeg sans bloquer son flux de sortie.
     with tempfile.TemporaryFile() as ffmpeg_log:
-        p = subprocess.Popen(["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "bgr24",
+        p = subprocess.Popen(["ffmpeg", "-v", "error", "-y", "-filter_threads", "1", "-f", "rawvideo", "-pix_fmt", "bgr24",
             "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-", "-i", mp3, "-vf", f"ass={d}/{n}.ass",
             "-af", "apad", "-c:v", "libx264", "-threads", "1", "-preset", "ultrafast", "-tune", "zerolatency",
             "-x264-params", "rc-lookahead=0:sync-lookahead=0:bframes=0:ref=1:mbtree=0",
-            "-crf", "25", "-maxrate", "4M",
-            "-bufsize", "8M", "-pix_fmt", "yuv420p", "-c:a", "aac", "-ar", "44100", "-t",
+            "-crf", "24", "-maxrate", "3M",
+            "-bufsize", "6M", "-pix_fmt", "yuv420p", "-c:a", "aac", "-ar", "44100", "-movflags", "+faststart", "-t",
             str(frames/FPS), out], stdin=subprocess.PIPE, stderr=ffmpeg_log)
         pipe_error = None
         depassement = [False]
@@ -227,7 +227,7 @@ def clip(img, focus, mp3, mots, n, d, progress_callback=None):
         if depassement[0]:
             raise RuntimeError("Montage interrompu : FFmpeg est resté bloqué plus de 6 minutes. Relance une création ; les fichiers temporaires seront nettoyés.")
         if code != 0 or pipe_error:
-            cause = detail[-1800:] if detail else "FFmpeg s'est arrêté avant la fin du rendu (aucun détail fourni)."
+            cause = detail[-1800:] if detail else ("Le système a arrêté FFmpeg avec SIGKILL (-9). Cause probable : mémoire RAM insuffisante pendant l'encodage. La résolution et les buffers ont été réduits ; vérifie aussi la limite mémoire de l'hébergeur." if code == -9 else "FFmpeg s'est arrêté avant la fin du rendu (aucun détail fourni).")
             raise RuntimeError(f"Échec FFmpeg (code {code}) : {cause}")
     return out
 
@@ -325,23 +325,23 @@ def assembler(clips, d, musique=None):
                     "-i", f"{d}/liste.txt", "-c", "copy", out], check=True)
     if os.path.getsize(out) > 46e6:  # réserve pour la musique sous la limite Telegram
         kb = max(450, int(42e6*8/duree(out)/1000) - 100)
-        subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", out, "-b:v", f"{kb}k",
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-filter_threads", "1", "-threads", "1", "-i", out, "-b:v", f"{kb}k",
                         "-b:a", "96k", f"{d}/petit.mp4"], check=True)
         out = f"{d}/petit.mp4"
     if musique:
         mix = f"{d}/video_musique.mp4"
-        base = ["ffmpeg", "-v", "error", "-y", "-i", out, "-stream_loop", "-1", "-i", musique]
+        base = ["ffmpeg", "-v", "error", "-y", "-filter_complex_threads", "1", "-filter_threads", "1", "-threads", "1", "-i", out, "-stream_loop", "-1", "-i", musique]
         # Le sidechain baisse automatiquement la musique quand la narration parle.
         filtre = "[1:a]volume=0.22[bg];[bg][0:a]sidechaincompress=threshold=0.025:ratio=8:attack=20:release=350[duck];[0:a][duck]amix=inputs=2:duration=first:dropout_transition=2:normalize=0,alimiter=limit=0.95[a]"
         cmd = base + ["-filter_complex", filtre, "-map", "0:v:0", "-map", "[a]",
-                      "-c:v", "copy", "-c:a", "aac", "-b:a", "96k", "-shortest", mix]
+                      "-c:v", "copy", "-threads:a", "1", "-c:a", "aac", "-b:a", "96k", "-shortest", mix]
         try:
             subprocess.run(cmd, check=True)
         except subprocess.CalledProcessError:
             # Compatibilité avec les builds FFmpeg sans sidechaincompress.
             filtre_simple = "[1:a]volume=0.12[bg];[0:a][bg]amix=inputs=2:duration=first:dropout_transition=2:normalize=0[a]"
             subprocess.run(base + ["-filter_complex", filtre_simple, "-map", "0:v:0", "-map", "[a]",
-                                   "-c:v", "copy", "-c:a", "aac", "-b:a", "96k", "-shortest", mix], check=True)
+                                   "-c:v", "copy", "-threads:a", "1", "-c:a", "aac", "-b:a", "96k", "-shortest", mix], check=True)
         out = mix
     return out
 
@@ -361,7 +361,7 @@ async def creer(pages, infos, d, progression=None):
         # les pages géantes avant analyse. 2200 px conserve assez de détails
         # pour reconnaître les cases, sans charger des images démesurées.
         ph, pw = page.shape[:2]
-        max_side = 2200
+        max_side = 1800
         if max(ph, pw) > max_side:
             ratio = max_side / max(ph, pw)
             nw, nh = max(1, int(pw * ratio)), max(1, int(ph * ratio))
